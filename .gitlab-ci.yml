@@ -220,7 +220,7 @@ docker:push:
 # Security
 ##############################
 # These jobs are INLINED rather than included from the private
-# boomshadow_private/personal/ci-templates project, and that is deliberate.
+# boomshadow-dev/personal/ci-templates project, and that is deliberate.
 # `include: project:` is resolved with the permissions of the user running the
 # pipeline: anyone without at least Reporter on the included project gets
 # "not found or access denied" and the pipeline fails to even be created. On a

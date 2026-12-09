@@ -49,7 +49,7 @@ RUN npm ci
 #     and will only ever offer another `-alpine<X.Y>` build, so node cannot
 #     follow an Alpine minor on its own. The Renovate config teaches node a
 #     regex versioning that sorts the Alpine minor, and groups it with this
-#     image -- see packageRules in boomshadow_private/personal/renovate.
+#     image -- see packageRules in boomshadow-dev/personal/renovate.
 # ─────────────────────────────────────────────────────────────────────────────
 FROM alpine:3.24@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a AS runtime
 

@@ -74,8 +74,8 @@ FROM alpine:3.24@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c03
 # libgcc_s, which comes in as a libstdc++ dependency). libatomic is needed on
 # x86_64 only -- the aarch64 binary does not link it -- but it is installed on both
 # so the two platforms stay one package list. Nothing fails at build time when a
-# library is missing: node exits on start in the consumer's job, which is why
-# docker:build runs it as a smoke test.
+# library is missing: node exits on start in the consumer's job, which is why the
+# smoke stage below runs it on both platforms.
 #
 # The `node` user is created for parity with the official node image, which also
 # creates it and also does not switch to it. Jobs still run as root: GitLab's helper
@@ -110,3 +110,25 @@ RUN ln -s /opt/sdk/node_modules /node_modules \
     && ln -s /opt/sdk/node_modules/@anthropic-ai/claude-agent-sdk-linux-*/claude /usr/local/bin/claude
 
 SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Stage 3: smoke test. Never published -- releases build `--target runtime`.
+#
+# A missing shared library never fails a build: the copied node binary resolves
+# its libraries only when it starts, so the failure surfaces in a consumer's job
+# instead (4.1.0 shipped without libatomic this way). This stage starts everything
+# a drift-detector job relies on -- node, the Claude Code binary, and the Agent SDK
+# imported from an arbitrary working directory through the /node_modules link --
+# and the build fails if any of it does. CI builds it for every published platform,
+# which on the remote BuildKit runs arm64 under emulation, so both architectures
+# are exercised without a Docker daemon.
+#
+# It is the last stage, so a plain `docker build .` builds it too; build
+# `--target runtime` for the image itself.
+# ─────────────────────────────────────────────────────────────────────────────
+FROM runtime AS smoke
+
+WORKDIR /tmp
+RUN node --version \
+    && claude --version \
+    && node --input-type=module -e 'const m = await import("@anthropic-ai/claude-agent-sdk"); if (typeof m.query !== "function") throw new Error("Agent SDK query() missing"); console.log("Agent SDK imports")'

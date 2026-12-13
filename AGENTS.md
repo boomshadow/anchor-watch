@@ -15,57 +15,85 @@ Those two bases MUST stay on the same Alpine release: the copied `node` binary l
 against the build stage's musl and `libstdc++`, and a mismatch fails inside a consumer's
 pipeline rather than in this build. `lint:base-lockstep` enforces it.
 
-This is a **public** repo, mirrored to GitHub, and the image is pulled by projects
-outside this namespace. Treat it as a reference implementation.
+This is a **public** repo and the image is pulled by projects outside this namespace.
+Treat it as a reference implementation.
+
+## Where things live
+
+- **Source of truth:** github.com/boomshadow/anchor-watch. Branches, pull requests,
+  issues and releases all live there. Work on a branch and open a pull request with
+  `gh`; never push to the GitLab project.
+- **CI:** gitlab.com/boomshadow-dev/anchor-watch, a pull mirror of the GitHub repo,
+  runs `.gitlab-ci.yml` on the self-hosted runners. It has no merge requests, so a
+  branch's pipeline is its validation, and the result is posted back to the GitHub
+  commit as the `ci/gitlab/gitlab.com` status. The mirror overwrites anything that
+  diverges from GitHub.
+- **Mirror trigger:** `.github/workflows/gitlab-mirror.yml` asks GitLab to pull on
+  every push; GitLab otherwise pulls every 30 minutes, and never more than once every
+  five minutes.
+- **Image:** Docker Hub, `docker.io/boomshadow/anchor-watch`. The repository, its
+  immutable release tags and the CI credentials are managed in the opentofu repo.
 
 ## Files
 
 - `Dockerfile` — the image definition
-- `.gitlab-ci.yml` — lint, build, release-on-tag, and security scanning
+- `.gitlab-ci.yml` — lint, build, release-on-tag, security scanning, and the GitLab release
+- `.github/workflows/` — the mirror trigger, and the GitHub release copied from the GitLab one
+- `release-notes/<version>.md` — each release's notes, written before the version is tagged
 - `.grype.yaml` — accepted, dated vulnerability exceptions
 - `package.json` / `package-lock.json` — the Agent SDK baked into the image, and with
   it the Claude Code binary (an SDK platform package, integrity-hashed in the lockfile)
 
 ## Release model
 
-Publishing happens **only from a git tag**. Merge requests and branch pushes build
-for validation and never push. Semver without a `v` prefix; the git tag and the image
+Publishing happens **only from a git tag**. Branch pushes build for validation and
+never push. Semver without a `v` prefix; the git tag and the image
 tag are the same string.
 
-Consumers pin `image:<version>@sha256:<digest>` — tag *and* digest. The tag keeps the
-manifest from being garbage-collected; the digest is the integrity check. Never
-suggest a digest-only pin: GitLab.com deletes untagged manifests ~24h after they stop
-being referenced, which silently breaks every consumer pinned to them.
+Consumers pin `image:<version>@sha256:<digest>` — tag *and* digest. The tag says which
+version a pin is, which is what lets Renovate propose the next one; the digest is the
+integrity check. Release tags are immutable on Docker Hub, so a published tag can never
+point at a different manifest.
 
-The **GitLab release page is the changelog**, and the tag is a pointer to it. A tag
+The **GitHub release page is the changelog**, and the tag is a pointer to it. A tag
 message is read one line at a time through `git tag -n`, by someone deciding what to
 pin — a poor home for a change list, and one that cannot be corrected afterwards where
 a release page can. So the tag carries a summary line and a link, and nothing else:
 
 ```
-3.0.0 — no package manager in the runtime image
+4.2.0 — published to Docker Hub as boomshadow/anchor-watch
 
-Release notes: https://gitlab.com/boomshadow-public/anchor-watch-image/-/releases/3.0.0
+Release notes: https://github.com/boomshadow/anchor-watch/releases/tag/4.2.0
 ```
 
-The release URL is `/-/releases/<tag>`, so it is known before the release exists. That
+The release URL is `/releases/tag/<tag>`, so it is known before the release exists. That
 is what lets the tag point at one not yet created.
+
+Every version has a GitLab release and a GitHub release with the same title and notes.
+The tag pipeline creates the GitLab one (`release:gitlab`) from
+`release-notes/<version>.md` plus the image reference pinned by digest, and only after
+the image is published and its scans pass. `.github/workflows/github-release.yml` waits
+for it and copies it to GitHub. Neither is ever created by hand.
 
 ### Cutting a release
 
-```bash
-git tag -a <version> -m "<summary line>
+1. In the pull request that prepares the release, add `release-notes/<version>.md`. The
+   tag pipeline fails without it.
+2. Once it is merged, tag `main` and push the tag to GitHub:
 
-Release notes: https://gitlab.com/boomshadow-public/anchor-watch-image/-/releases/<version>"
-git push origin <version>
-# the tag pipeline builds and pushes the image — wait for it to go green
-glab release create <version> --notes-file <notes>
-```
+   ```bash
+   git tag -a <version> -m "<summary line>
 
-Both halves of that order matter. `glab release create` will invent a missing tag, but
-only a lightweight one from the default branch, with no message — so the annotated tag
-has to exist first. And the release is the announcement: creating it before the
-pipeline is green advertises an image that may never have been pushed.
+   Release notes: https://github.com/boomshadow/anchor-watch/releases/tag/<version>"
+   git push origin <version>
+   ```
+
+3. The mirror picks the tag up, and its pipeline builds, publishes, scans and creates
+   the GitLab release; the GitHub release follows. Watch the tag pipeline on the mirror,
+   not the GitHub Actions run.
+
+The tag must be annotated, and it must exist before any release does: a release tool
+that is asked for a missing tag invents a lightweight one, with no message.
 
 Write the notes as a short paragraph saying what the release is *about*, then the
 changes themselves. Take the list from `git log --oneline <previous-tag>..<version>`
@@ -74,8 +102,10 @@ is worse at the one job it has months later, which is telling someone where a ch
 landed and why. Group by what a reader came for rather than by commit type, and where
 a release has no theme, say so instead of inventing one.
 
-A published tag is never moved or deleted: consumers pin to it and the GitHub mirror
-has already seen it. The repair for a bad release is the next version.
+A published tag is never moved or deleted: consumers pin to it. A GitHub ruleset blocks
+moving or deleting release tags, and Docker Hub's immutable tags do the same for the
+image, so removing a release means switching those guards off on purpose. The repair
+for a bad release is the next version.
 
 ## Conventions
 
@@ -83,9 +113,10 @@ has already seen it. The repair for a bad release is the next version.
   to build belongs in the build stage, where it never reaches a published layer or an
   SBOM.
 - **Pin everything that comes from outside the project**, by digest where the
-  ecosystem has one: both base images, build toolchain (dind and BuildKit), scanner
-  images, and npm deps (exact versions, lockfile integrity hashes — this covers Claude
-  Code itself, which ships as the Agent SDK's platform package).
+  ecosystem has one: both base images, the build toolchain (the docker CLI image; the
+  remote BuildKit is pinned on the runners), scanner images, and npm deps (exact
+  versions, lockfile integrity hashes — this covers Claude Code itself, which ships as
+  the Agent SDK's platform package).
 - **Never `--omit=optional` on `npm ci`.** Claude Code is a platform-specific
   optionalDependency of the Agent SDK; omitting it builds an image that fails at spawn
   time rather than at build time.

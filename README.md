@@ -1,4 +1,4 @@
-# anchor-watch-image
+# anchor-watch
 
 Pre-built Docker image for running [Anchored Development](https://anchored-dev.org) drift detection in CI pipelines.
 
@@ -27,29 +27,34 @@ runtime image's Critical/High count at zero.
 
 ## Usage
 
-Pin the version tag **and** the digest:
+The image is published to Docker Hub as
+[`boomshadow/anchor-watch`](https://hub.docker.com/r/boomshadow/anchor-watch), for `linux/amd64` and
+`linux/arm64`. Pin the version tag **and** the digest:
 
 ```yaml
 anchor-watch:
-  image: registry.gitlab.com/boomshadow-public/anchor-watch-image:<version>@sha256:<digest>
+  image: docker.io/boomshadow/anchor-watch:<version>@sha256:<digest>
   script:
     - node .claude/agents/scripts/ci-drift-detector.mjs
 ```
 
-The current version is whatever the [releases page](https://gitlab.com/boomshadow-public/anchor-watch-image/-/releases)
-lists at the top. The digest is printed by the release pipeline, and is also visible via:
+The current version is whatever the [releases page](https://github.com/boomshadow/anchor-watch/releases)
+lists at the top, and each release lists its pinned reference, digest included. The digest is also
+visible via:
 
 ```sh
-docker buildx imagetools inspect registry.gitlab.com/boomshadow-public/anchor-watch-image:<version>
+docker buildx imagetools inspect docker.io/boomshadow/anchor-watch:<version>
 ```
 
-**Pin the tag, not just the digest.** A digest-only reference (`@sha256:…` with no tag) points at a
-manifest that becomes untagged as soon as a newer release moves `:latest` — and GitLab.com's registry
-garbage-collects untagged manifests about 24 hours later, at which point every pipeline pinned to it
-fails with `manifest unknown`. An immutable version tag keeps its manifest alive permanently, so a pin
-can go stale but can never break.
+**Pin the tag and the digest.** The tag says which version a pin is, so Renovate can propose the next
+one and a reader can tell what they are running; the digest is the integrity check. Release tags are
+immutable on Docker Hub — once a version is published, its tag cannot be moved or deleted — so neither
+half can change underneath a pin.
 
 `:latest` exists for discovery. Don't reference it from CI.
+
+Releases up to 4.1.2 were published as `registry.gitlab.com/boomshadow-public/anchor-watch-image`, and
+they stay pullable there. Every release from 4.2.0 on is published only to Docker Hub.
 
 ### Authentication
 
@@ -95,13 +100,25 @@ same string.
 
 ## Releasing
 
-Publishing happens **only from a git tag**. Push a tag on `main` and the pipeline builds
-`linux/amd64,linux/arm64`, pushes `:<tag>` and `:latest`, and prints the published manifest digest.
-Nothing else in the pipeline pushes — merge requests and branches build for validation only.
+Publishing happens **only from a git tag**. A tag pushed to this repository on `main` reaches the
+GitLab mirror where CI runs, and its pipeline builds `linux/amd64,linux/arm64`, pushes `:<tag>` and
+`:latest` to Docker Hub, and scans the published image. Nothing else in the pipeline pushes —
+branches build for validation only.
 
-There is no `CHANGELOG.md`. The [releases page](https://gitlab.com/boomshadow-public/anchor-watch-image/-/releases)
+Once the scans pass, the pipeline creates the GitLab release from `release-notes/<version>.md`, plus
+the image reference pinned by digest, and a GitHub Actions workflow copies it as the GitHub release.
+The two are identical.
+
+There is no `CHANGELOG.md`. The [releases page](https://github.com/boomshadow/anchor-watch/releases)
 is the changelog, and a tag message carries a one-line summary and a link to its release rather than
 the change list itself.
+
+## Contributing
+
+Pull requests and issues are welcome here, on GitHub. This repository is the source of truth; CI runs
+on its GitLab pull mirror, [`boomshadow-dev/anchor-watch`](https://gitlab.com/boomshadow-dev/anchor-watch),
+which reports back to each commit as the `ci/gitlab/gitlab.com` status. Pipelines run for branches in
+this repository, not for forks.
 
 ## How this image stays current
 
@@ -114,7 +131,7 @@ nothing except the manifest digest, which is precisely what breaks downstream pi
 | Base images (runtime `alpine`, build `node`) | digest | Renovate |
 | npm dependencies | exact version + lockfile integrity hashes | Renovate |
 | Claude Code CLI | via the Agent SDK's platform package — exact version + lockfile integrity hash | Renovate |
-| Build toolchain (dind, BuildKit) | digest | Renovate |
+| Build toolchain (docker CLI image; BuildKit is pinned on the CI runners) | digest | Renovate |
 | Scanner images (Syft, Grype) | digest | Renovate |
 | `apk` packages | **unpinned, deliberately** | `apk upgrade` on every build, uncached |
 
@@ -154,8 +171,11 @@ fails the build once one lapses — forcing the exception back into review inste
 ## Building locally
 
 ```sh
-docker build -t anchor-watch-image .
+docker build --target runtime -t anchor-watch .
 ```
+
+A plain `docker build .` builds the `smoke` stage instead: the same image, then a check that node,
+Claude Code and the Agent SDK all start inside it.
 
 ## License
 

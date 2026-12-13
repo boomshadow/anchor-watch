@@ -22,7 +22,7 @@ permissions:
 jobs:
   release:
     if: github.repository == 'boomshadow/anchor-watch'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # Mirror pull (up to five minutes), the build for two platforms, and the scans.
     timeout-minutes: 120
     steps:

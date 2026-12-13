@@ -1,28 +1,30 @@
 ############################
 # Setup
 ############################
-# Release model: this image publishes ONLY from a git tag. A tag pipeline pushes
-# an immutable semver tag (e.g. `1.0.0`) plus `:latest`; nothing else ever pushes.
+# Where this runs: github.com/boomshadow/anchor-watch is the source of truth, and
+# this pipeline runs on its GitLab pull mirror, gitlab.com/boomshadow-dev/anchor-watch.
+# Every branch and tag pushed to GitHub arrives here and triggers a pipeline. The
+# mirror has no merge requests -- pull requests live on GitHub -- so validation runs
+# in branch pipelines, and their result is posted back to the GitHub commit.
 #
-# Why it matters: consumers pin `image:<version>@sha256:<digest>`. An untagged
-# manifest on GitLab.com is garbage-collected ~24h after it stops being referenced,
-# so a moving `:latest` silently deletes the digest every consumer is pinned to. An
-# immutable version tag keeps its manifest alive forever, so a pin can go stale but
+# Release model: this image publishes ONLY from a git tag. A tag pipeline pushes an
+# immutable semver tag (e.g. `4.2.0`) plus `:latest` to Docker Hub
+# (docker.io/boomshadow/anchor-watch); nothing else ever pushes.
+#
+# Consumers pin `image:<version>@sha256:<digest>`. Release tags are immutable on
+# Docker Hub (a repository setting, managed in the opentofu repo), so once a version
+# is published its tag-to-digest mapping never changes and a pin can go stale but
 # can never break.
 #
 # Freshness comes from Renovate (base-image digests, npm deps -- which is also how
 # Claude Code itself is versioned), not from rebuilding on a timer. A timed rebuild
 # of a fully-pinned image replays cached layers and changes nothing but the manifest
-# digest, which is precisely what breaks a downstream pin. The weekly schedule runs
-# the security scans against the published image instead.
+# digest, so it would only ever produce a :latest that matches no release. The weekly
+# schedule runs the security scans against the published image instead.
 workflow:
   rules:
     # Release: a git tag is the only thing that publishes.
     - if: $CI_COMMIT_TAG
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    # Never run a branch pipeline and an MR pipeline for the same commit.
-    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
-      when: never
     - if: $CI_COMMIT_BRANCH
 
 # Auto-cancel pipelines superseded by a newer commit on the same branch.
@@ -36,11 +38,17 @@ stages:
   - lint
   - build
   - security
+  - release
 
 ############################
 # Variables
 ############################
 variables:
+  # The published image. Docker Hub rather than registry.gitlab.com, so consumers
+  # pull from the registry their tooling serves best: GitLab's Dependency Proxy
+  # caches Docker Hub images, and Renovate reports a release timestamp only for
+  # Docker Hub, which is what lets a consumer's minimumReleaseAge soak clear.
+  IMAGE: "docker.io/boomshadow/anchor-watch"
   # Fail the scan gate on High and Critical. Mediums/Lows are reported, not gating
   # -- same threshold the consuming repos use.
   GRYPE_FAIL_SEVERITY: "high"
@@ -50,15 +58,14 @@ variables:
 ############################
 # Shared rules
 ############################
-# Validation work: merge requests and branch pushes, never on the weekly schedule.
-# A scheduled pipeline is the security rescan -- it must not rebuild or re-lint.
+# Validation work: branch pushes, never on the weekly schedule. A scheduled pipeline
+# is the security rescan -- it must not rebuild or re-lint.
 .rules-validate:
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_COMMIT_TAG
       when: never
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH
 
 ############################
@@ -125,41 +132,38 @@ lint:base-lockstep:
 ##############################
 # Base template for Docker jobs.
 #
-# Both the dind service and BuildKit are digest-pinned. A floating builder silently
-# changes the published manifest digest even when the image contents are
-# byte-identical: same layers, same config, different manifest serialization. That
-# makes builds non-reproducible in a way that is invisible until it breaks a
-# downstream pin.
+# The runners do not run privileged containers, so there is no Docker-in-Docker:
+# builds run on the remote BuildKit the runners provide at $BUILDKIT_HOST (from the
+# runners' own environment, which is why no CI/CD variable defines it). That
+# BuildKit is pinned in the runners' configuration, which matters for the same
+# reason pinning anything here does: a floating builder changes the published
+# manifest digest even when the image contents are byte-identical, making builds
+# non-reproducible in a way that is invisible until it breaks a downstream pin.
+#
+# The registry cache lives in this project's GitLab registry, so every job logs in
+# there with its own job token.
 .docker:base:
   stage: build
-  image: docker:29.5.3-dind-alpine3.23@sha256:7d85d0eda291f1a7ab6df4a9d1802b5ad4cf9145a088bd11188c78dcb5c7392b
-  services:
-    - name: docker:29.5.3-dind-alpine3.23@sha256:7d85d0eda291f1a7ab6df4a9d1802b5ad4cf9145a088bd11188c78dcb5c7392b
-      alias: docker
+  image: docker:29.10.0-cli@sha256:34507eb5069d8be82c95dd3b6987d4250fd5fee49b82e2509b7d7a7030740d6d
   before_script:
-    - docker login -u gitlab-ci-token -p $CI_JOB_TOKEN $CI_REGISTRY
-    - docker context create my-builder
-    - >
-      docker buildx create my-builder --driver docker-container --use
-      --driver-opt image=moby/buildkit:v0.30.0@sha256:0168606be2315b7c807a03b3d8aa79beefdb31c98740cebdffdfeebf31190c9f
+    - echo "$CI_JOB_TOKEN" | docker login --password-stdin -u gitlab-ci-token "$CI_REGISTRY"
+    - docker buildx create --name builder --driver remote "$BUILDKIT_HOST" --use
+  after_script:
+    - docker buildx rm builder 2>/dev/null || true
   retry: 2
 
-# Validate the build on merge requests and branches. Deliberately does NOT push:
-# only a tag publishes. `--provenance=false` keeps the output a plain manifest list
-# rather than an attestation-bearing index.
+# Validate the build on branches. Deliberately does NOT push: only a tag publishes.
+#
+# It builds the Dockerfile's `smoke` stage for both platforms, which builds the
+# runtime image and then starts node, the Claude Code binary and the Agent SDK
+# inside it -- arm64 under emulation on the BuildKit host. A missing shared library
+# never fails a build on its own (4.1.0 shipped without libatomic that way); this
+# job is what catches it. The output is the build cache and nothing else.
 #
 # `--no-cache-filter runtime` for the same reason as the push job below: a
 # validation build that replays a stale `apk` layer is not validating what a
-# release would produce.
-#
-# The smoke test then runs the image once per platform. A missing shared library
-# never fails a build -- the copied node binary only resolves its libraries when it
-# starts, so the failure surfaces in a consumer's job instead (4.1.0 shipped without
-# libatomic this way). Each platform is loaded from the build just made: no
-# `--no-cache-filter` there, so it replays the runtime layer built above rather than
-# resolving `apk` a second time. The checks are what a drift-detector job needs:
-# node starts, the Claude Code binary runs, and the Agent SDK imports from an
-# arbitrary working directory through the /node_modules link.
+# release would produce. `--provenance=false` keeps the output a plain manifest
+# list rather than an attestation-bearing index.
 docker:build:
   extends:
     - .docker:base
@@ -168,24 +172,14 @@ docker:build:
     - >
       docker buildx build
       --platform linux/amd64,linux/arm64
-      --tag $CI_REGISTRY_IMAGE:test
+      --target smoke
       --no-cache-filter runtime
       --cache-from type=registry,ref=$CI_REGISTRY_IMAGE/cache-image
       --provenance=false
+      --output type=cacheonly
       -f Dockerfile .
-    - |
-      set -e
-      for platform in linux/amd64 linux/arm64; do
-        echo "--- smoke test: $platform"
-        docker buildx build --platform "$platform" --load --tag smoke-test --provenance=false -f Dockerfile .
-        docker run --rm --platform "$platform" --workdir /tmp smoke-test sh -c '
-          node --version &&
-          claude --version &&
-          node --input-type=module -e "const m = await import(\"@anthropic-ai/claude-agent-sdk\"); if (typeof m.query !== \"function\") throw new Error(\"Agent SDK query() missing\"); console.log(\"Agent SDK imports\")"
-        '
-      done
 
-# Publish a release. Tag pipelines only.
+# Publish a release to Docker Hub. Tag pipelines only.
 #
 # `--no-cache-filter runtime` is a supply-chain control, not an optimisation
 # opt-out. The runtime stage runs `apk upgrade`, and its cache key is the pinned
@@ -195,24 +189,35 @@ docker:build:
 # republishes known-vulnerable packages, which is exactly what happened to the
 # OpenSSL 3.5.7 -> 3.5.8 fix. The build stage still comes from cache: `npm ci` is
 # pinned by the lockfile, so replaying it is safe.
+#
+# The Docker Hub credential is a protected, masked variable (managed in the
+# opentofu repo), so it exists only in pipelines for protected refs -- every tag is
+# protected. The published reference, pinned by tag and digest, is handed to the
+# release job as a dotenv variable so it is never retyped by hand.
 docker:push:
   extends: .docker:base
   # Publishes the release image other repos digest-pin. A release is not a retry.
   interruptible: false
   script:
+    - echo "$DOCKERHUB_TOKEN" | docker login --password-stdin -u "$DOCKERHUB_USERNAME"
     - >
       docker buildx build --push
       --platform linux/amd64,linux/arm64
-      --tag $CI_REGISTRY_IMAGE:$CI_COMMIT_TAG
-      --tag $CI_REGISTRY_IMAGE:latest
+      --target runtime
+      --tag $IMAGE:$CI_COMMIT_TAG
+      --tag $IMAGE:latest
       --no-cache-filter runtime
       --cache-to type=registry,ref=$CI_REGISTRY_IMAGE/cache-image,mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true
       --cache-from type=registry,ref=$CI_REGISTRY_IMAGE/cache-image
       --provenance=false
       -f Dockerfile .
-    # Print the published manifest digest -- this is what consumers pin alongside
-    # the version tag.
-    - docker buildx imagetools inspect $CI_REGISTRY_IMAGE:$CI_COMMIT_TAG --format '{{.Manifest.Digest}}'
+    - DIGEST="$(docker buildx imagetools inspect "$IMAGE:$CI_COMMIT_TAG" --format '{{.Manifest.Digest}}')"
+    - test -n "$DIGEST"
+    - echo "published $IMAGE:$CI_COMMIT_TAG@$DIGEST"
+    - echo "PINNED_IMAGE_REF=$IMAGE:$CI_COMMIT_TAG@$DIGEST" > image.env
+  artifacts:
+    reports:
+      dotenv: image.env
   rules:
     - if: $CI_COMMIT_TAG
 
@@ -223,10 +228,10 @@ docker:push:
 # boomshadow-dev/personal/ci-templates project, and that is deliberate.
 # `include: project:` is resolved with the permissions of the user running the
 # pipeline: anyone without at least Reporter on the included project gets
-# "not found or access denied" and the pipeline fails to even be created. On a
-# public repo that means no outside contributor could ever run CI, and it would
-# publish a private group path in a public file. Keeping the jobs here also makes
-# this repo a self-contained reference for anyone adopting the framework.
+# "not found or access denied" and the pipeline fails to even be created. Anyone
+# running this repo's pipeline on their own GitLab would hit exactly that, and the
+# include would publish a private group path in a public file. Keeping the jobs here
+# also makes this repo a self-contained reference for anyone adopting the framework.
 #
 # Scanner images stay digest-pinned and are maintained by Renovate.
 
@@ -237,10 +242,10 @@ docker:push:
   rules:
     - if: $CI_COMMIT_TAG
       variables:
-        CONTAINER_SCAN_IMAGE: "$CI_REGISTRY_IMAGE:$CI_COMMIT_TAG"
+        CONTAINER_SCAN_IMAGE: "$IMAGE:$CI_COMMIT_TAG"
     - if: $CI_PIPELINE_SOURCE == "schedule"
       variables:
-        CONTAINER_SCAN_IMAGE: "$CI_REGISTRY_IMAGE:latest"
+        CONTAINER_SCAN_IMAGE: "$IMAGE:latest"
 
 # Governance gate for .grype.yaml. Grype's IgnoreRule schema has no native expiry
 # field, so an exception list silently rots: a CVE ruled "not reachable" a year ago
@@ -294,12 +299,11 @@ security:exception-audit:
       fi
       echo "[audit] All exceptions are within their review window."
   rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH
     - if: $CI_COMMIT_TAG
     - if: $CI_PIPELINE_SOURCE == "schedule"
 
-# Lock-file scan. Cheap and needs no built image, so it runs on merge requests too
+# Lock-file scan. Cheap and needs no built image, so it runs on every branch too
 # -- this is the gate that catches a bad npm dependency before it is merged.
 security:dependencies:
   stage: security
@@ -329,7 +333,6 @@ security:dependencies:
       - grype-dependency-results.json
     expire_in: 30 days
   rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH
     - if: $CI_COMMIT_TAG
     - if: $CI_PIPELINE_SOURCE == "schedule"
@@ -341,10 +344,7 @@ security:sbom:
   image:
     name: anchore/syft:v1.57.1-debug@sha256:7ad39148c501522cec0b54eb160e3e3c26976aee0fc3eec20588d5f27d86f2b1
     entrypoint: [""]
-  variables:
-    SYFT_REGISTRY_AUTH_AUTHORITY: "${CI_REGISTRY}"
-    SYFT_REGISTRY_AUTH_USERNAME: "${CI_REGISTRY_USER}"
-    SYFT_REGISTRY_AUTH_PASSWORD: "${CI_REGISTRY_PASSWORD}"
+  # The published image is public on Docker Hub, so syft pulls it anonymously.
   script:
     # /syft because the binary is at filesystem root in the debug image and / is
     # not in PATH.
@@ -390,3 +390,63 @@ security:container:
     paths:
       - grype-container-results.json
     expire_in: 30 days
+
+##############################
+# Release
+##############################
+# The GitLab release for a tag: the version's notes, plus the image reference pinned
+# by tag and digest. It sits in the last stage, so it is created only after the
+# image is published AND the security stage has passed against it -- the release is
+# the announcement, and it never advertises an image that failed its scan.
+#
+# The notes are written before tagging, in release-notes/<version>.md on the commit
+# being tagged; a tag without one fails here rather than publishing an empty page.
+# The GitHub release is a copy of this one: .github/workflows/github-release.yml
+# waits for it to exist and publishes the same title and description, so the two
+# are identical by construction.
+#
+# `dependencies:` and NOT `needs:`: it fetches docker:push's dotenv (the pinned
+# reference) without a DAG edge, so the job still waits for the whole security
+# stage by stage ordering. A `needs:` would let it publish the moment the image
+# existed, ahead of the container scan.
+#
+# release-cli is the tool the `release:` keyword drives, and it authenticates with
+# the job's own token. The repository publishes a single linux/amd64 manifest for
+# this tag rather than an index, so that manifest's digest is the pin.
+release:gitlab:
+  stage: release
+  image: registry.gitlab.com/gitlab-org/release-cli:v0.24.0@sha256:3f52d526f48e8d10625c722fa6d6423ee82aadeae1b1aa91f07b62551d96dacf
+  interruptible: false
+  dependencies:
+    - docker:push
+  script:
+    - NOTES="release-notes/$CI_COMMIT_TAG.md"
+    - |
+      if [ ! -s "$NOTES" ]; then
+        echo "$NOTES is missing or empty on the tagged commit. Nothing is published."
+        exit 1
+      fi
+    - |
+      if [ -z "$PINNED_IMAGE_REF" ]; then
+        echo "PINNED_IMAGE_REF did not arrive from docker:push. Nothing is published."
+        exit 1
+      fi
+    - cp "$NOTES" release-description.md
+    - |
+      cat >> release-description.md <<NOTES
+
+      ### Image
+
+      Pin the tag **and** the digest:
+
+      \`\`\`
+      $PINNED_IMAGE_REF
+      \`\`\`
+      NOTES
+    - cat release-description.md
+  release:
+    tag_name: "$CI_COMMIT_TAG"
+    name: "$CI_COMMIT_TAG"
+    description: ./release-description.md
+  rules:
+    - if: $CI_COMMIT_TAG

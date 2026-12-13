@@ -1,0 +1,60 @@
+# Publishes the GitHub release for a version tag as a copy of its GitLab release.
+#
+# The GitLab release is created by the tag's pipeline on the mirror, in its last
+# stage -- after the image is pushed to Docker Hub and the security scans pass
+# (release:gitlab in .gitlab-ci.yml). This workflow waits for that release to exist
+# and publishes the same title and description, so the two are identical and the
+# GitHub release, like the GitLab one, never announces an image that was not
+# published or failed its scan.
+#
+# GitHub's own per-run token creates the release; nothing is stored for it. The
+# GitLab API is read with the mirror trigger token so the polling counts against an
+# authenticated rate limit rather than the shared, per-IP anonymous one.
+name: GitHub release
+
+on:
+  push:
+    tags: ["*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.repository == 'boomshadow/anchor-watch'
+    runs-on: ubuntu-24.04
+    # Mirror pull (up to five minutes), the build for two platforms, and the scans.
+    timeout-minutes: 120
+    steps:
+      - name: Wait for the GitLab release
+        env:
+          TAG: ${{ github.ref_name }}
+          GITLAB_TOKEN: ${{ secrets.GITLAB_MIRROR_TRIGGER_TOKEN }}
+        run: |
+          url="https://gitlab.com/api/v4/projects/boomshadow-dev%2Fanchor-watch/releases/${TAG}"
+          for attempt in $(seq 1 110); do
+            code=$(curl -sS -o release.json -w '%{http_code}' -H "PRIVATE-TOKEN: ${GITLAB_TOKEN}" "$url")
+            case "$code" in
+              200) break ;;
+              404|429|5*) sleep 60 ;;
+              *) echo "::error::GitLab answered HTTP $code"; cat release.json; exit 1 ;;
+            esac
+          done
+          if [ "$code" != 200 ]; then
+            echo "::error::No GitLab release for ${TAG} yet. Check the tag pipeline on the mirror, then re-run this workflow."
+            exit 1
+          fi
+          jq -r '.name' release.json > title.txt
+          jq -r '.description' release.json > notes.md
+          cat notes.md
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "$(cat title.txt)" \
+            --notes-file notes.md

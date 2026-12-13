@@ -1,0 +1,44 @@
+# Tells the GitLab mirror (gitlab.com/boomshadow-dev/anchor-watch), where CI runs, to
+# pull right away, so a pipeline starts within minutes of a push instead of on
+# GitLab's own 30-minute schedule. GitLab still allows at most one pull every five
+# minutes; a push inside that window rides along with the next pull.
+#
+# The request authenticates with a GitLab project access token (Maintainer, `api`,
+# scoped to the mirror project alone) from the GITLAB_MIRROR_TRIGGER_TOKEN secret,
+# sent in a header so it never appears in a URL or a log. The token and its yearly
+# rotation are managed in the opentofu repo. GitHub does not pass secrets to runs
+# from forks, and the job is limited to this repository besides.
+name: Trigger GitLab mirror
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["**"]
+
+permissions: {}
+
+jobs:
+  trigger:
+    if: github.repository == 'boomshadow/anchor-watch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Request a mirror pull
+        env:
+          GITLAB_TOKEN: ${{ secrets.GITLAB_MIRROR_TRIGGER_TOKEN }}
+        run: |
+          code=$(curl -sS -o response.json -w '%{http_code}' -X POST \
+            -H "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
+            "https://gitlab.com/api/v4/projects/boomshadow-dev%2Fanchor-watch/mirror/pull")
+          cat response.json; echo
+          case "$code" in
+            2*)
+              echo "Mirror pull requested." ;;
+            401|403|404)
+              echo "::error::GitLab rejected the request (HTTP $code). The token may be expired or rotated -- see the opentofu repo's gitlab-anchor-watch.tf."
+              exit 1 ;;
+            *)
+              # Most often the five-minute minimum between pulls; the next pull,
+              # scheduled or triggered, picks this push up.
+              echo "::warning::Mirror pull not started (HTTP $code); the next pull will include this push." ;;
+          esac

@@ -28,9 +28,11 @@ Treat it as a reference implementation.
   branch's pipeline is its validation, and the result is posted back to the GitHub
   commit as the `ci/gitlab/gitlab.com` status. The mirror overwrites anything that
   diverges from GitHub.
-- **Mirror trigger:** `.github/workflows/gitlab-mirror.yml` asks GitLab to pull on
-  every push; GitLab otherwise pulls every 30 minutes, and never more than once every
-  five minutes.
+- **Mirror trigger:** `.github/workflows/gitlab-mirror.yml` runs on every push and
+  waits until a mirror pull that started after the push has finished, requesting one
+  once GitLab allows it. GitLab otherwise pulls every 30 minutes, and never more than
+  once every five minutes, so the job can wait about five minutes. It fails if the
+  token is rejected, that pull fails, or no such pull finishes within 12 minutes.
 - **Image:** Docker Hub, `docker.io/boomshadow/anchor-watch`. The repository, its
   immutable release tags and the CI credentials are managed in the opentofu repo.
 

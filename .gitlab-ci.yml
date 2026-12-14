@@ -310,7 +310,7 @@ security:dependencies:
   image:
     # -debug variant includes busybox sh (the default image is FROM scratch;
     # GitLab's Docker executor requires a shell in the job image).
-    name: anchore/grype:v0.121.3-debug@sha256:09301bc98ed5eba53b9c5f56cb0f7d4637a9cece469c9feae9e64624a6a31e8c
+    name: anchore/grype:v0.122.1-debug@sha256:123579d16feeadc9f1a6b28d8bc27edeead34a1ff37d6784070f61af669391ef
     entrypoint: [""]
   # --only-fixed is intentionally NOT used: malware advisories (e.g. a compromised
   # release) have no fix version, so --only-fixed would drop them before --fail-on
@@ -368,7 +368,7 @@ security:container:
   extends: .scan-target
   stage: security
   image:
-    name: anchore/grype:v0.121.3-debug@sha256:09301bc98ed5eba53b9c5f56cb0f7d4637a9cece469c9feae9e64624a6a31e8c
+    name: anchore/grype:v0.122.1-debug@sha256:123579d16feeadc9f1a6b28d8bc27edeead34a1ff37d6784070f61af669391ef
     entrypoint: [""]
   needs:
     - job: security:sbom

@@ -411,8 +411,8 @@ security:container:
 # existed, ahead of the container scan.
 #
 # release-cli is the tool the `release:` keyword drives, and it authenticates with
-# the job's own token. The repository publishes a single linux/amd64 manifest for
-# this tag rather than an index, so that manifest's digest is the pin.
+# the job's own token. The tag is a two-platform index (linux/amd64 and
+# linux/arm64), so the index digest is the pin.
 release:gitlab:
   stage: release
   image: registry.gitlab.com/gitlab-org/release-cli:v0.24.0@sha256:3f52d526f48e8d10625c722fa6d6423ee82aadeae1b1aa91f07b62551d96dacf

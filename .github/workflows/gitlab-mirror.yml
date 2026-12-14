@@ -7,26 +7,31 @@
 # For a tag, that API's commit.id is the commit the tag points at, which is the
 # push's commit for annotated tags as well; `target` there is the tag object.
 #
-# GitLab starts at most one pull every five minutes. A request inside that window
-# gets a success response but only queues a pull for when the window closes, behind
-# GitLab's backlog, and later requests do nothing until that pull runs. So the job
-# never requests inside the window and does not trust the response. Until the
-# mirror has the commit, it polls the mirror's state:
+# GitLab.com runs every pull mirror on the instance from one shared queue. A
+# request to pull only moves this project up that queue, and the pull runs when
+# the queue reaches it, which takes tens of minutes when GitLab.com is busy. The
+# API shows no sign of a queued request, and a second request before the pull runs
+# changes nothing. A request within five minutes of the last pull only schedules
+# one for when those five minutes are up. So the job requests a pull once and then
+# watches, and requests again only after a pull has run without the commit. Until
+# the mirror has the commit, it polls the mirror's state:
 #
 #   * a pull is scheduled or running: wait for it to finish. A burst of pushes,
 #     such as a Renovate run, settles on one pull this way;
+#   * a pull it requested has not run yet: keep waiting for the queue;
 #   * the last pull is under five minutes old: sleep until the window reopens;
 #   * otherwise: request a pull, then check again.
 #
 # A pull that finishes without the commit began before it could carry it, so the
-# job keeps waiting and requests another once the window reopens. A newer push to
+# job requests another once the window reopens. A newer push to
 # the same branch or tag cancels this run (the concurrency group below): the
 # mirror's copy then moves past this commit, and the newer push's run waits for
 # that commit instead. A push that deletes a branch or tag has nothing to wait for.
 #
-# The job fails if the token is rejected, if a pull that began while it watched
-# fails, or if the mirror does not have the commit within 12 minutes; GitLab's
-# scheduled pull still runs either way.
+# The job fails if the token is rejected or if a pull that began while it watched
+# fails. If the mirror still lacks the commit after 40 minutes, the requested pull
+# is waiting behind GitLab.com's backlog: the job ends with a warning rather than a
+# failure, and CI runs on the mirror once the pull does.
 #
 # The requests authenticate with a GitLab project access token (Maintainer, `api`,
 # scoped to the mirror project alone) from the GITLAB_MIRROR_TRIGGER_TOKEN secret,
@@ -50,7 +55,7 @@ jobs:
   trigger:
     if: github.repository == 'boomshadow/anchor-watch'
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: 45
     steps:
       - name: Get the push onto the mirror
         env:
@@ -61,7 +66,7 @@ jobs:
           DELETED: ${{ github.event.deleted }}
         run: |
           project="https://gitlab.com/api/v4/projects/boomshadow-dev%2Fanchor-watch"
-          deadline=$(( $(date -u +%s) + 12 * 60 ))
+          deadline=$(( $(date -u +%s) + 40 * 60 ))
 
           if [ "$DELETED" = true ]; then
             echo "This push deletes the ${REF_TYPE} ${REF}; there is nothing to wait for."
@@ -92,8 +97,8 @@ jobs:
           pause() {
             local left=$(( deadline - $(date -u +%s) ))
             if [ "$left" -le 0 ]; then
-              echo "::error::The mirror's ${REF_TYPE} ${REF} did not reach ${SHA} within 12 minutes. GitLab's scheduled pull will still pick it up; check the mirror's status in GitLab."
-              exit 1
+              echo "::warning::The mirror's ${REF_TYPE} ${REF} did not reach ${SHA} within 40 minutes. The requested pull is queued behind GitLab.com's mirror backlog, and CI runs on the mirror once it does."
+              exit 0
             fi
             sleep $(( $1 < left ? $1 : left ))
           }
@@ -102,6 +107,9 @@ jobs:
           # The pull the mirror reports when the job starts. A failure of that pull
           # may predate this push, so only a later pull's failure fails the job.
           first_started=unset
+          # The mirror's last pull start when this job requested a pull, or "none".
+          # While it is unchanged, the requested pull is still waiting in the queue.
+          requested_at=none
 
           while :; do
             gitlab ref.json "$ref_api"
@@ -148,6 +156,12 @@ jobs:
                 fi ;;
             esac
 
+            if [ "$requested_at" != none ] && [ "$started_at" = "$requested_at" ]; then
+              echo "The requested pull has not started; GitLab.com's mirror queue runs it when it reaches this project. Checking again in 30s."
+              pause 30
+              continue
+            fi
+
             last=$(epoch "$(jq -r '.last_update_at // empty' mirror.json)")
             started=$(epoch "$started_at")
             if [ "$started" -gt "$last" ]; then last=$started; fi
@@ -161,5 +175,6 @@ jobs:
 
             gitlab /dev/null -X POST "${project}/mirror/pull"
             echo "Requested a mirror pull (HTTP $code); checking in 20s."
+            requested_at=$started_at
             pause 20
           done

@@ -30,11 +30,13 @@ Treat it as a reference implementation.
   diverges from GitHub.
 - **Mirror trigger:** `.github/workflows/gitlab-mirror.yml` runs on every push and
   waits until the mirror's copy of the pushed branch or tag points at the pushed
-  commit, requesting a pull whenever GitLab allows one. GitLab otherwise pulls every
-  30 minutes, and never more than once every five minutes, so the job can wait about
-  five minutes. A newer push to the same ref cancels the run, and a deletion has
-  nothing to wait for. It fails if the token is rejected, a pull that began while it
-  waited fails, or the mirror does not have the commit within 12 minutes.
+  commit. It requests a pull once, and again only after a pull has run without the
+  commit. A request only moves the project up GitLab.com's shared mirror queue, so
+  the pull can take tens of minutes when GitLab.com is busy; GitLab otherwise pulls
+  every 30 minutes, and never more than once every five minutes. A newer push to the
+  same ref cancels the run, and a deletion has nothing to wait for. It fails if the
+  token is rejected or a pull that began while it waited fails; after 40 minutes
+  without the commit it ends with a warning, since the requested pull stays queued.
 - **Image:** Docker Hub, `docker.io/boomshadow/anchor-watch`. The repository, its
   immutable release tags and the CI credentials are managed in the opentofu repo.
 

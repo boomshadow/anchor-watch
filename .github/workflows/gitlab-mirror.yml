@@ -1,23 +1,34 @@
 # Gets each push onto the GitLab mirror (gitlab.com/boomshadow-dev/anchor-watch),
 # where CI runs, within minutes instead of on GitLab's own 30-minute schedule.
 #
+# The mirror has a push when its copy of the pushed branch or tag points at the
+# pushed commit, so that is what the job checks, through GitLab's branch and tag
+# API, rather than inferring it from when the push and the mirror's pulls happened.
+# For a tag, that API's commit.id is the commit the tag points at, which is the
+# push's commit for annotated tags as well; `target` there is the tag object.
+#
 # GitLab starts at most one pull every five minutes. A request inside that window
 # gets a success response but only queues a pull for when the window closes, behind
 # GitLab's backlog, and later requests do nothing until that pull runs. So the job
-# never requests inside the window and does not trust the response: it polls the
-# mirror's state until a pull that started after this push has finished, since
-# that pull is the one that carries the push:
+# never requests inside the window and does not trust the response. Until the
+# mirror has the commit, it polls the mirror's state:
 #
-#   * such a pull has already started: wait for it to finish. A burst of pushes,
+#   * a pull is scheduled or running: wait for it to finish. A burst of pushes,
 #     such as a Renovate run, settles on one pull this way;
 #   * the last pull is under five minutes old: sleep until the window reopens;
-#   * otherwise: request a pull, then check again that one starts.
+#   * otherwise: request a pull, then check again.
 #
-# The job fails if the token is rejected, if that pull fails, or if no such pull
-# finishes within 12 minutes; GitLab's scheduled pull still runs either way.
+# A pull that finishes without the commit began before it could carry it, so the
+# job keeps waiting and requests another once the window reopens. A newer push to
+# the same branch or tag cancels this run (the concurrency group below): the
+# mirror's copy then moves past this commit, and the newer push's run waits for
+# that commit instead. A push that deletes a branch or tag has nothing to wait for.
 #
-# The push time is the push event's repository.pushed_at, a Unix timestamp. The
-# requests authenticate with a GitLab project access token (Maintainer, `api`,
+# The job fails if the token is rejected, if a pull that began while it watched
+# fails, or if the mirror does not have the commit within 12 minutes; GitLab's
+# scheduled pull still runs either way.
+#
+# The requests authenticate with a GitLab project access token (Maintainer, `api`,
 # scoped to the mirror project alone) from the GITLAB_MIRROR_TRIGGER_TOKEN secret,
 # sent in a header so it never appears in a URL or a log. The token and its yearly
 # rotation are managed in the opentofu repo. GitHub does not pass secrets to runs
@@ -31,6 +42,10 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   trigger:
     if: github.repository == 'boomshadow/anchor-watch'
@@ -40,17 +55,33 @@ jobs:
       - name: Get the push onto the mirror
         env:
           GITLAB_TOKEN: ${{ secrets.GITLAB_MIRROR_TRIGGER_TOKEN }}
-          PUSHED_AT: ${{ github.event.repository.pushed_at }}
+          REF: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          SHA: ${{ github.sha }}
+          DELETED: ${{ github.event.deleted }}
         run: |
-          api="https://gitlab.com/api/v4/projects/boomshadow-dev%2Fanchor-watch/mirror/pull"
+          project="https://gitlab.com/api/v4/projects/boomshadow-dev%2Fanchor-watch"
           deadline=$(( $(date -u +%s) + 12 * 60 ))
 
-          # Calls the mirror endpoint; sets $code and leaves the body in mirror.json.
+          if [ "$DELETED" = true ]; then
+            echo "This push deletes the ${REF_TYPE} ${REF}; there is nothing to wait for."
+            exit 0
+          fi
+          case "$REF_TYPE" in
+            branch) kind=branches ;;
+            tag) kind=tags ;;
+            *) echo "::error::Unexpected ref type '${REF_TYPE}' for ${REF}."; exit 1 ;;
+          esac
+          # Branch names can contain '/', which GitLab needs encoded in the path.
+          ref_api="${project}/repository/${kind}/$(jq -rn --arg v "$REF" '$v|@uri')"
+
+          # Calls GitLab; sets $code and leaves the body in the file named by $1.
           gitlab() {
-            code=$(curl -sS --max-time 30 -o mirror.json -w '%{http_code}' \
-              -H "PRIVATE-TOKEN: ${GITLAB_TOKEN}" "$@" "$api") || true
+            local out=$1; shift
+            code=$(curl -sS --max-time 30 -o "$out" -w '%{http_code}' \
+              -H "PRIVATE-TOKEN: ${GITLAB_TOKEN}" "$@") || true
             case "$code" in
-              401|403|404)
+              401|403)
                 echo "::error::GitLab rejected the request (HTTP $code). The token may be expired or rotated -- see the opentofu repo's gitlab-anchor-watch.tf."
                 exit 1 ;;
             esac
@@ -61,21 +92,40 @@ jobs:
           pause() {
             local left=$(( deadline - $(date -u +%s) ))
             if [ "$left" -le 0 ]; then
-              echo "::error::No mirror pull started after this push and finished within 12 minutes. GitLab's scheduled pull will still pick it up; check the mirror's status in GitLab."
+              echo "::error::The mirror's ${REF_TYPE} ${REF} did not reach ${SHA} within 12 minutes. GitLab's scheduled pull will still pick it up; check the mirror's status in GitLab."
               exit 1
             fi
             sleep $(( $1 < left ? $1 : left ))
           }
 
-          case "$PUSHED_AT" in
-            ''|*[!0-9]*)
-              echo "::warning::The push event has no numeric repository.pushed_at; waiting for a pull that starts after this job instead."
-              PUSHED_AT=$(date -u +%s) ;;
-          esac
-          echo "Looking for a mirror pull that starts after $(date -u -d "@$PUSHED_AT" +%FT%TZ)."
+          echo "Waiting for the mirror's ${REF_TYPE} ${REF} to point at ${SHA}."
+          # The pull the mirror reports when the job starts. A failure of that pull
+          # may predate this push, so only a later pull's failure fails the job.
+          first_started=unset
 
           while :; do
-            gitlab
+            gitlab ref.json "$ref_api"
+            case "$code" in
+              200)
+                have=$(jq -r '.commit.id // empty' ref.json 2>/dev/null) || have=
+                if [ "$have" = "$SHA" ]; then
+                  echo "The mirror's ${REF_TYPE} ${REF} is at ${SHA}; the mirror has this push."
+                  exit 0
+                fi
+                echo "The mirror's ${REF_TYPE} ${REF} is at ${have:-an unreadable commit}." ;;
+              404)
+                echo "The mirror has no ${REF_TYPE} ${REF} yet." ;;
+              *)
+                echo "The mirror's ${REF_TYPE} is unavailable (HTTP $code); retrying in 30s."
+                pause 30
+                continue ;;
+            esac
+
+            gitlab mirror.json "${project}/mirror/pull"
+            if [ "$code" = 404 ]; then
+              echo "::error::GitLab cannot find the mirror project or its pull mirror (HTTP 404). The token may be scoped to another project -- see the opentofu repo's gitlab-anchor-watch.tf."
+              exit 1
+            fi
             if [ "$code" != 200 ] || ! jq empty mirror.json 2>/dev/null; then
               echo "Mirror state unavailable (HTTP $code); retrying in 30s."
               pause 30
@@ -83,25 +133,25 @@ jobs:
             fi
 
             state=$(jq -r '.update_status' mirror.json)
-            started=$(epoch "$(jq -r '.last_update_started_at // empty' mirror.json)")
+            started_at=$(jq -r '.last_update_started_at // empty' mirror.json)
+            if [ "$first_started" = unset ]; then first_started=$started_at; fi
+
+            case "$state" in
+              scheduled|started)
+                echo "A mirror pull is ${state}; checking again in 10s."
+                pause 10
+                continue ;;
+              failed)
+                if [ "$started_at" != "$first_started" ]; then
+                  echo "::error::A mirror pull that began while this job waited failed: $(jq -r '.last_error' mirror.json)"
+                  exit 1
+                fi ;;
+            esac
+
             last=$(epoch "$(jq -r '.last_update_at // empty' mirror.json)")
+            started=$(epoch "$started_at")
             if [ "$started" -gt "$last" ]; then last=$started; fi
             now=$(date -u +%s)
-
-            if [ "$started" -gt "$PUSHED_AT" ]; then
-              case "$state" in
-                finished)
-                  echo "A mirror pull started $(( started - PUSHED_AT ))s after this push and finished; the mirror has it."
-                  exit 0 ;;
-                failed)
-                  echo "::error::The mirror pull that started after this push failed: $(jq -r '.last_error' mirror.json)"
-                  exit 1 ;;
-              esac
-              echo "A mirror pull started $(( started - PUSHED_AT ))s after this push and is ${state}; checking again in 10s."
-              pause 10
-              continue
-            fi
-
             delay=$(( last + 300 + 15 - now ))
             if [ "$delay" -gt 0 ]; then
               echo "The last mirror pull was $(( now - last ))s ago; waiting ${delay}s for GitLab's five-minute window to reopen."
@@ -109,11 +159,7 @@ jobs:
               continue
             fi
 
-            if [ "$state" = scheduled ] || [ "$state" = started ]; then
-              echo "A mirror pull is ${state}; checking again in 20s."
-            else
-              gitlab -X POST
-              echo "Requested a mirror pull (HTTP $code); checking in 20s that it started."
-            fi
+            gitlab /dev/null -X POST "${project}/mirror/pull"
+            echo "Requested a mirror pull (HTTP $code); checking in 20s."
             pause 20
           done

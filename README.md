@@ -53,8 +53,12 @@ half can change underneath a pin.
 
 `:latest` exists for discovery. Don't reference it from CI.
 
-Releases up to 4.1.2 were published as `registry.gitlab.com/boomshadow-public/anchor-watch-image`, and
-they stay pullable there. Every release from 4.2.0 on is published only to Docker Hub.
+Releases 3.0.0 to 4.1.2 were first published as
+`registry.gitlab.com/boomshadow-public/anchor-watch-image`, and they stay pullable there. Docker Hub
+carries byte-identical copies of those releases under the same version tags, so a pin moves to
+`docker.io/boomshadow/anchor-watch` by changing only the image name: the tag and digest stay the same.
+The 3.1.0 and 4.1.0 tags never had a release and exist only on the GitLab registry. Every release
+from 4.2.0 on is published only to Docker Hub.
 
 ### Authentication
 

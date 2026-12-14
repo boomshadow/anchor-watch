@@ -342,7 +342,7 @@ security:sbom:
   extends: .scan-target
   stage: security
   image:
-    name: anchore/syft:v1.57.1-debug@sha256:7ad39148c501522cec0b54eb160e3e3c26976aee0fc3eec20588d5f27d86f2b1
+    name: anchore/syft:v1.57.2-debug@sha256:f0368b2eb2177250966df45efbd34aa6e9809539ebd391e99eb3bed448564ebb
     entrypoint: [""]
   # The published image is public on Docker Hub, so syft pulls it anonymously.
   script:

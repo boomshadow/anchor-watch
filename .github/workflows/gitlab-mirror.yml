@@ -1,10 +1,12 @@
 # Gets each push onto the GitLab mirror (gitlab.com/boomshadow-dev/anchor-watch),
 # where CI runs, within minutes instead of on GitLab's own 30-minute schedule.
 #
-# GitLab starts at most one pull every five minutes, and a request inside that
-# window gets a success response but does nothing. So the job does not trust the
-# response: it polls the mirror's state until a pull that started after this push
-# has finished, since that pull is the one that carries the push:
+# GitLab starts at most one pull every five minutes. A request inside that window
+# gets a success response but only queues a pull for when the window closes, behind
+# GitLab's backlog, and later requests do nothing until that pull runs. So the job
+# never requests inside the window and does not trust the response: it polls the
+# mirror's state until a pull that started after this push has finished, since
+# that pull is the one that carries the push:
 #
 #   * such a pull has already started: wait for it to finish. A burst of pushes,
 #     such as a Renovate run, settles on one pull this way;

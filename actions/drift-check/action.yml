@@ -13,5 +13,5 @@ description: Checks a pull request for drift between its code and its specs, ADR
 author: boomshadow
 runs:
   using: docker
-  image: docker://docker.io/boomshadow/anchor-watch:5.0.0
+  image: docker://docker.io/boomshadow/anchor-watch:5.1.0
   args: [anchor-watch, drift]

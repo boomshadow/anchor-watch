@@ -358,6 +358,35 @@ describe("preparing a run", () => {
     runCli(repo, driftEnv(), "drift", "verdict", "--run-dir", runDir);
   });
 
+  // Glob matches files only, so a one-level pattern over a directory of
+  // subdirectories comes back empty, and Grep honours a committed .ignore or
+  // .rgignore. Without these rules an empty result reads as a missing path.
+  test("the prompt says an empty Glob or Grep is not proof that a path is absent", () => {
+    const { repo } = changeRepo();
+    const runDir = prepareRun(repo, driftEnv(), "--base", "main", "--head", "change");
+    const prompt = readRun(runDir, "prompt.md");
+    assert.match(prompt, /Glob matches files, never directories: `dir\/\*` finds nothing when `dir` holds only subdirectories\. To see everything under a directory, Glob `dir\/\*\*`\./);
+    assert.match(prompt, /A committed `\.ignore` or `\.rgignore` file can hide files from Grep \(not from Glob\)/);
+    assert.match(prompt, /Never conclude that a file or directory is absent from an empty Glob or Grep result\. Confirm with a `\*\*` Glob beneath it, or Read the exact path\./);
+    // The rules sit with the other tool rules, before the change itself.
+    assert.ok(prompt.indexOf("Never conclude") < prompt.indexOf("<diff>"));
+    runCli(repo, driftEnv(), "drift", "verdict", "--run-dir", runDir);
+  });
+
+  test("a large diff's prompt carries the same absence rules", () => {
+    const repo = realpathSync(tempDir());
+    git(repo, "init", "-q", "-b", "main");
+    write(repo, "big.txt", "x\n");
+    commit(repo, "base");
+    write(repo, "big.txt", `${"y".repeat(100)}\n`.repeat(2_100));
+    commit(repo, "change");
+    const runDir = prepareRun(repo, driftEnv(), "--base", "HEAD~1", "--head", "HEAD");
+    const prompt = readRun(runDir, "prompt.md");
+    assert.match(prompt, /The diff is too large to include here/);
+    assert.match(prompt, /Never conclude that a file or directory is absent from an empty Glob or Grep result\./);
+    runCli(repo, driftEnv(), "drift", "verdict", "--run-dir", runDir);
+  });
+
   test("the repository's attributes cannot hide a change or alter the checkout", () => {
     const repo = realpathSync(tempDir());
     git(repo, "init", "-q", "-b", "main");

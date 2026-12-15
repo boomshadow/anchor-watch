@@ -65,14 +65,16 @@ stages:
 #
 # index-check runs against this repository's own indexes in the dev image
 # docker:build pushes for the same commit, so a branch proves the component and
-# the image together before any release names them. drift-check is included
-# and never run here: a change is never judged by the drift check it changes
-# (SPEC-003).
+# the image together before any release names them. drift-check is included,
+# with every input set so each one's definition is validated, and never run
+# here: a change is never judged by the drift check it changes (SPEC-003).
 include:
   - component: $CI_SERVER_FQDN/$CI_PROJECT_PATH/drift-check@$CI_COMMIT_SHA
     inputs:
       stage: component-test
       image: $CI_REGISTRY_IMAGE/dev:$CI_COMMIT_SHORT_SHA
+      branch_pipelines: true
+      skip_renovate: true
   - component: $CI_SERVER_FQDN/$CI_PROJECT_PATH/index-check@$CI_COMMIT_SHA
     inputs:
       stage: component-test

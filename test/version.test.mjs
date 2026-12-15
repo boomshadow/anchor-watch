@@ -221,6 +221,33 @@ test("the shipped plugs name one version", () => {
   assert.equal(result.code, 0, result.stderr);
 });
 
+// The drift check's rules, in order (SPEC-003). The order is the behaviour:
+// schedules never; Renovate's branches never when skip_renovate is on, in both
+// pipeline kinds; every merge request pipeline; then branch pipelines only when
+// branch_pipelines is on, and not for a branch whose merge request is open.
+const EXPECTED_RULES = {
+  "drift-check": [
+    '- if: $CI_PIPELINE_SOURCE == "schedule"',
+    "when: never",
+    `- if: '"$[[ inputs.skip_renovate ]]" == "true" && ($CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^renovate\\// || $CI_COMMIT_BRANCH =~ /^renovate\\//)'`,
+    "when: never",
+    '- if: $CI_PIPELINE_SOURCE == "merge_request_event"',
+    `- if: '"$[[ inputs.branch_pipelines ]]" == "false"'`,
+    "when: never",
+    "- if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS",
+    "when: never",
+    "- if: $CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH",
+  ],
+  "index-check": [
+    '- if: $CI_PIPELINE_SOURCE == "schedule"',
+    "when: never",
+    '- if: $CI_PIPELINE_SOURCE == "merge_request_event"',
+    "- if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS",
+    "when: never",
+    "- if: $CI_COMMIT_BRANCH",
+  ],
+};
+
 for (const [name, job, script] of [
   ["drift-check", "anchor-watch", "anchor-watch drift"],
   ["index-check", "index-check", "anchor-watch index --check"],
@@ -254,15 +281,30 @@ for (const [name, job, script] of [
       .split("\n")
       .filter((line) => /^ {4}- if: |^ {6}when: /.test(line))
       .map((line) => line.trim());
-    const branchRule =
-      name === "drift-check" ? "- if: $CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH" : "- if: $CI_COMMIT_BRANCH";
-    assert.deepEqual(rules, [
-      '- if: $CI_PIPELINE_SOURCE == "schedule"',
-      "when: never",
-      '- if: $CI_PIPELINE_SOURCE == "merge_request_event"',
-      "- if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS",
-      "when: never",
-      branchRule,
-    ]);
+    assert.deepEqual(rules, EXPECTED_RULES[name]);
   });
 }
+
+// The drift check's two boolean inputs (SPEC-003): both default to false, so a
+// project that sets nothing gets merge request pipelines only, Renovate's
+// included. index-check takes neither: it needs no credential and runs
+// everywhere a change can land.
+test("templates/drift-check.yml takes branch_pipelines and skip_renovate as booleans defaulting to false", () => {
+  const spec = readFileSync(join(ROOT, "templates", "drift-check.yml"), "utf-8").split(/^---$/m)[0];
+  for (const input of ["branch_pipelines", "skip_renovate"]) {
+    assert.match(spec, new RegExp(`^ {4}${input}:\\n {6}type: boolean\\n {6}default: false\\n {6}description: "[^"]+"$`, "m"));
+  }
+  const index = readFileSync(join(ROOT, "templates", "index-check.yml"), "utf-8").split(/^---$/m)[0];
+  assert.doesNotMatch(index, /branch_pipelines|skip_renovate/);
+});
+
+// Each boolean input is compared as a quoted string inside a quoted expression:
+// interpolated into a larger string it becomes the text true or false, and a
+// bare `true == "true"` is not a valid rules expression.
+test("templates/drift-check.yml compares its boolean inputs as quoted strings", () => {
+  const body = readFileSync(join(ROOT, "templates", "drift-check.yml"), "utf-8").split(/^---$/m)[1];
+  const uses = body.match(/\$\[\[ inputs\.(branch_pipelines|skip_renovate) \]\]/g) ?? [];
+  assert.deepEqual(uses.sort(), ["$[[ inputs.branch_pipelines ]]", "$[[ inputs.skip_renovate ]]"]);
+  assert.match(body, /'"\$\[\[ inputs\.skip_renovate \]\]" == "true" && /);
+  assert.match(body, /'"\$\[\[ inputs\.branch_pipelines \]\]" == "false"'/);
+});

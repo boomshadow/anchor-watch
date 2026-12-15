@@ -19,24 +19,40 @@ spec:
     image:
       default: docker.io/boomshadow/anchor-watch:5.0.0
       description: "The anchor-watch image. Point it at a mirror or a Dependency Proxy of the same version; the default names the version this component was released with."
+    branch_pipelines:
+      type: boolean
+      default: false
+      description: "false runs the drift check in merge request pipelines only. true also runs it in the branch pipeline of every branch but the default until a merge request is open. A project with no merge requests, such as a pull mirror of a repository hosted elsewhere, must set it to true, or it gets no drift check at all."
+    skip_renovate:
+      type: boolean
+      default: false
+      description: "true skips the drift check on Renovate's branches (renovate/...), saving a Claude run per Renovate update. Checking them is what catches a version bump that makes a document false."
 ---
 anchor-watch:
   stage: $[[ inputs.stage ]]
   image: $[[ inputs.image ]]
   script:
     - anchor-watch drift
-  # Every change on its way to the default branch: in the merge request
-  # pipeline once a merge request is open, and until then (or always, in a
-  # project with no merge requests, such as a pull mirror of a repository
-  # hosted elsewhere) in the branch pipeline of every branch but the default.
-  # A branch with an open merge request runs it once, in the merge request
-  # pipeline, not again in its branch pipeline. `anchor-watch drift` works out
-  # the two commits from the pipeline and deepens a shallow clone itself
-  # (SPEC-002). A scheduled pipeline has no change to check.
+  # Every change on its way to the default branch, once: in the merge request
+  # pipeline. With branch_pipelines, also in the branch pipeline of every branch
+  # but the default until a merge request is open, which is how a project with
+  # no merge requests (a pull mirror of a repository hosted elsewhere) is
+  # checked; a branch with an open merge request is then checked in the merge
+  # request pipeline only. With skip_renovate, never for a branch Renovate
+  # opened. `anchor-watch drift` works out the two commits from the pipeline
+  # and deepens a shallow clone itself (SPEC-002). A scheduled pipeline has no
+  # change to check.
+  #
+  # An input inside a larger string is interpolated as text, so each boolean
+  # input becomes "true" or "false" and is compared as a quoted string.
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
+    - if: '"$[[ inputs.skip_renovate ]]" == "true" && ($CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^renovate\// || $CI_COMMIT_BRANCH =~ /^renovate\//)'
+      when: never
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: '"$[[ inputs.branch_pipelines ]]" == "false"'
+      when: never
     - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
       when: never
     - if: $CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH

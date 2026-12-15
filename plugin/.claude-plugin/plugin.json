@@ -1,0 +1,14 @@
+{
+  "name": "anchored-development",
+  "displayName": "Anchored Development",
+  "version": "5.0.0",
+  "description": "Anchored Development for Claude Code: skills to write and index specs and ADRs, and to check a change for drift the way CI does, all through the anchor-watch image.",
+  "author": {
+    "name": "boomshadow",
+    "url": "https://github.com/boomshadow"
+  },
+  "homepage": "https://github.com/boomshadow/anchor-watch#readme",
+  "repository": "https://github.com/boomshadow/anchor-watch",
+  "license": "MPL-2.0",
+  "keywords": ["anchored-development", "specs", "adrs", "drift-detection", "documentation"]
+}

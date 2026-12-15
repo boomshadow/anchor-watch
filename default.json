@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "anchor-watch's Renovate preset (SPEC-003): proposes only released versions of the components, updates components included by URL and an image input pinned to a mirror, and groups them into one update. Extend it with github>boomshadow/anchor-watch#<version>.",
+  "description": "anchor-watch's Renovate preset (SPEC-003): proposes only released versions of the components, updates components included by URL, an image input pinned to a mirror, and the plugin marketplace a repository pins in .claude/settings.json, and groups them into one update. Extend it with github>boomshadow/anchor-watch#<version>.",
   "customManagers": [
     {
       "customType": "regex",
@@ -24,6 +24,20 @@
       ],
       "matchStrings": [
         "\\n[ \\t]+inputs:[ \\t]*\\n(?:[ \\t]+[^-\\s][^\\n]*\\n)*?[ \\t]+image:[ \\t]*[\"']?(?:[^\\s\"']*/)?boomshadow/anchor-watch:(?<currentValue>\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?)"
+      ],
+      "depNameTemplate": "boomshadow/anchor-watch",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "description": "The anchor-watch plugin marketplace a repository pins in .claude/settings.json: the ref of its github source",
+      "managerFilePatterns": [
+        "/(^|/)\\.claude/settings\\.json$/"
+      ],
+      "matchStrings": [
+        "\"repo\"\\s*:\\s*\"boomshadow/anchor-watch\"\\s*,\\s*\"ref\"\\s*:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?)\"",
+        "\"ref\"\\s*:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?)\"\\s*,\\s*\"repo\"\\s*:\\s*\"boomshadow/anchor-watch\""
       ],
       "depNameTemplate": "boomshadow/anchor-watch",
       "datasourceTemplate": "github-releases",

@@ -2,9 +2,10 @@
 
 This repo builds and publishes anchor-watch, the Docker image that carries Anchored
 Development tooling, and the plugs that run it: the GitLab CI/CD components in
-`templates/` and the local plug `bin/anchor-watch-local`. The image ships the
-`anchor-watch` command, which checks a change for drift (`anchor-watch drift`) and
-generates and checks spec and ADR indexes (`anchor-watch index`). Drift detection runs
+`templates/`, the local plug `bin/anchor-watch-local`, and the Claude Code plugin in
+`plugin/`. The image ships the `anchor-watch` command, which checks a change for drift
+(`anchor-watch drift`) and generates and checks spec and ADR indexes (`anchor-watch
+index`). Drift detection runs
 `claude -p`: in CI the image's own Claude Code, the official musl binary from
 `@anthropic-ai/claude-code`'s platform package, symlinked onto `PATH` as `claude`; on a
 developer's machine the developer's own, through `bin/anchor-watch-local`.
@@ -67,15 +68,23 @@ it only by copying a newer release from anchored-development.
   on `PATH`; `src/cli.mjs` is the entry point. `src/drift/` holds the drift check,
   including the detector's default instructions (`instructions.md`) and the verdict
   schema (`verdict.schema.json`); `src/index/` holds the index generator
-- `bin/anchor-watch-local` — the local plug: runs anchor-watch commands in the image from
-  a developer's machine, and for `drift` runs the developer's own `claude` between the
-  image's prepare and verdict steps. It runs on the host, so it is not in the image
+- `plugin/bin/anchor-watch-local` — the local plug: runs anchor-watch commands in the image
+  from a developer's machine, and for `drift` runs the developer's own `claude` between the
+  image's prepare and verdict steps. It runs on the host, so it is not in the image. It
+  lives inside the Claude Code plugin because Claude Code copies only a plugin's own
+  directory; `bin/anchor-watch-local` is a link to it, so edit the file in `plugin/bin/`
+- `plugin/` — the Claude Code plugin `anchored-development` (ADR-009): its manifest
+  `plugin/.claude-plugin/plugin.json` and the `spec`, `adr` and `drift-check` skills in
+  `plugin/skills/`, which run the plugin's own plug. Keep it free of `package.json`, or
+  Claude Code runs a dependency install into every user's plugin cache
+- `.claude-plugin/marketplace.json` — the marketplace `anchor-watch`, which lists the plugin
 - `templates/` — the GitLab CI/CD components `drift-check` and `index-check` (SPEC-003),
   published to the CI/CD Catalog by each release and also usable as remote includes
 - `scripts/version.sh` — rewrites and checks the version literal every plug carries
   (SPEC-003, ADR-006); its `PLUGS` list is the one place a plug is registered
 - `default.json` — the Renovate preset consumers extend to update remote includes of the
-  components; this repository's own Renovate config is `renovate.json`
+  components and a pinned plugin marketplace; this repository's own Renovate config is
+  `renovate.json`
 - `test/` — tests for the command, the plugs and `scripts/version.sh`, run by the image's
   test stage; `test/stubs/` holds stand-ins for `claude` and `docker`, so no test calls a
   model
@@ -128,12 +137,17 @@ it only by copying a newer release from anchored-development.
   no `workflow:` or global keywords, and never a credential as an input.
 - **Versions are literals, written by the script.** Every plug names the image as
   `docker.io/boomshadow/anchor-watch:<version>` on the line that uses it; prose writes
-  `<version>`. Between releases the plugs name the last release. Don't edit a literal by
-  hand: run `scripts/version.sh set <version>` in the release pull request, alongside the
-  new `release-notes/<version>.md`. `lint:versions` fails a branch where the plugs
+  `<version>`. The plugin's manifest carries the version alone, as its `"version"`, and
+  `scripts/version.sh` keeps it with the rest. Between releases the plugs name the last
+  release. Don't edit a literal by hand: run `scripts/version.sh set <version>` in the
+  release pull request, alongside the new `release-notes/<version>.md`. `lint:versions` fails a branch where the plugs
   disagree, their version has no release notes, or another tracked file carries a
-  literal. A new plug goes in the script's `PLUGS` list, with the text around its
-  literal on the line in use.
+  literal. A new plug goes in the script's `PLUGS` list (or `VERSIONS`, for a version
+  with no image around it), with the text around its literal on the line in use.
+- **Skills run the plugin's own plug**, as `"${CLAUDE_PLUGIN_ROOT}/bin/anchor-watch-local"`,
+  and pre-approve exactly the commands they run in `allowed-tools`. Their frontmatter uses
+  only Agent Skills fields (`name`, `description`, `compatibility`, `allowed-tools`, and
+  `license` or `metadata`), so they load outside Claude Code too.
 - **Never run `drift-check` against this repository from the branch under test.** The
   `component-test` job's child pipeline (`ci/component-test.yml`) includes both
   components at the commit under test, runs `index-check` in the branch's dev image,

@@ -37,6 +37,7 @@ the tooling ([ADR-001](docs/decisions/ADR-001-one-versioned-product.md)).
 | A pipeline on gitlab.com | The `drift-check` and `index-check` [CI/CD components](#gitlab-on-gitlabcom) |
 | A pipeline on another GitLab instance | The same components, [by mirror or by URL](#gitlab-on-another-instance) |
 | A developer's machine | [`bin/anchor-watch-local`](#on-a-developers-machine) |
+| Claude Code | The [`anchored-development` plugin](#in-claude-code) |
 | Anything else that runs containers | [The image itself](#the-image) |
 
 The current version is whatever the [releases page](https://github.com/boomshadow/anchor-watch/releases)
@@ -145,6 +146,7 @@ This repository ships a [Renovate preset](default.json). Extend it, pinned to a 
   failed.
 - It updates remote-include URLs, and an `image` input that names `boomshadow/anchor-watch:<version>`
   under a mirror or proxy prefix.
+- It updates the `ref` of a plugin marketplace a repository pins in `.claude/settings.json`.
 - It groups those into one update.
 
 Renovate's preset manager proposes newer versions of the `#<version>` reference itself. It looks GitHub
@@ -165,7 +167,49 @@ bin/anchor-watch-local index                         # regenerate the indexes
 ```
 
 It names the image of the release it came from, so take it from the same version as your components.
-[SPEC-002](docs/specs/SPEC-002-drift-check.md) specifies it.
+[SPEC-002](docs/specs/SPEC-002-drift-check.md) specifies it. The plug itself is
+[`plugin/bin/anchor-watch-local`](plugin/bin/anchor-watch-local), inside the Claude Code plugin, and
+`bin/anchor-watch-local` links to it.
+
+### In Claude Code
+
+This repository is a Claude Code plugin marketplace, `anchor-watch`, with one plugin,
+`anchored-development`. Its skills replace the `spec` and `adr` skills a repository would otherwise copy
+into `.claude/skills/`, and add one for the drift check:
+
+| Skill | Use it to |
+|---|---|
+| `spec` | create, update or delete a spec, and regenerate or check the indexes |
+| `adr` | create, update or delete an ADR, and regenerate or check the indexes |
+| `drift-check` | run the drift check exactly as CI does, and reconcile the safe findings when asked |
+
+The skills run the plugin's own copy of the local plug, so it needs Docker and Claude Code and nothing
+installed by hand. Install it for yourself, pinned to a release:
+
+```sh
+claude plugin marketplace add boomshadow/anchor-watch#<version>
+claude plugin install anchored-development@anchor-watch
+```
+
+Or enable it for everyone who works in a repository, in its committed `.claude/settings.json`:
+
+```json
+{
+  "extraKnownMarketplaces": {
+    "anchor-watch": {
+      "source": { "source": "github", "repo": "boomshadow/anchor-watch", "ref": "<version>" }
+    }
+  },
+  "enabledPlugins": { "anchored-development@anchor-watch": true }
+}
+```
+
+Claude Code applies those settings once a developer trusts the folder, and each developer installs the
+plugin once with `claude plugin install anchored-development@anchor-watch --scope project`. The
+[Renovate preset](#renovate) moves the `ref` to each new release. Keep a repository's own writing
+conventions in its `AGENTS.md`, which the skills read.
+[SPEC-003](docs/specs/SPEC-003-integrations.md) specifies the plugin and
+[ADR-009](docs/decisions/ADR-009-claude-code-plugin.md) records its design.
 
 ### The image
 

@@ -156,7 +156,7 @@ After judging, whatever the verdict, `drift verdict` removes every entry a run w
 
 ## The Local Plug
 
-`bin/anchor-watch-local` runs anchor-watch on a developer's machine, with the anchor-watch image and the developer's own `claude` and its login. It is bash 3.2 glue with no logic of its own.
+`bin/anchor-watch-local` runs anchor-watch on a developer's machine, with the anchor-watch image and the developer's own `claude` and its login. It is bash 3.2 glue with no logic of its own. The file itself is `plugin/bin/anchor-watch-local`, inside the Claude Code plugin that ships it to Claude Code users (SPEC-003), and `bin/anchor-watch-local` is a link to it.
 
 - `anchor-watch-local drift [--base <rev> --head <rev>]` runs three steps:
   1. `anchor-watch drift prepare` in the image, into a fresh temporary run directory;

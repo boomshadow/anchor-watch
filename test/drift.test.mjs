@@ -23,7 +23,7 @@ import { printable, schemaProblem } from "../src/drift/verdict.mjs";
 import { CLI, commit, ENV, git, tempDir, write } from "./helpers.mjs";
 
 const STUBS = join(dirname(fileURLToPath(import.meta.url)), "stubs");
-const PLUG = join(dirname(fileURLToPath(import.meta.url)), "..", "bin", "anchor-watch-local");
+const PLUG = join(dirname(fileURLToPath(import.meta.url)), "..", "plugin", "bin", "anchor-watch-local");
 
 // The environment a drift test runs in: the stubs first on PATH, and no CI
 // variables from wherever the tests themselves run.
@@ -627,7 +627,7 @@ describe("the one-shot", () => {
 });
 
 describe("the local plug", () => {
-  // Runs bin/anchor-watch-local with the docker and claude stubs, and an
+  // Runs the local plug (plugin/bin/anchor-watch-local) with the docker and claude stubs, and an
   // `anchor-watch` on PATH that runs this checkout's CLI.
   function plug(cwd, extraEnv, ...args) {
     const bin = tempDir();

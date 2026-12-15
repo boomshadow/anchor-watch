@@ -1,0 +1,16 @@
+{
+  "name": "anchor-watch",
+  "description": "anchor-watch's Claude Code plugin for Anchored Development, released with anchor-watch under one version.",
+  "owner": {
+    "name": "boomshadow",
+    "url": "https://github.com/boomshadow"
+  },
+  "plugins": [
+    {
+      "name": "anchored-development",
+      "source": "./plugin",
+      "description": "Skills to write and index specs and ADRs, and to check a change for drift the way CI does, through the anchor-watch image.",
+      "category": "development"
+    }
+  ]
+}

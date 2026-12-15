@@ -1,10 +1,10 @@
 // Tests for scripts/version.sh, the version every plug pins (ADR-006,
-// SPEC-003), and for the plugs as they ship: the components in templates/ and
-// the local plug.
+// SPEC-003), and for the plugs as they ship: the components in templates/, the
+// local plug and the Claude Code plugin's manifest.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -13,8 +13,9 @@ import { ENV, git, tempDir } from "./helpers.mjs";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = join(ROOT, "scripts", "version.sh");
 const TEMPLATES = ["templates/drift-check.yml", "templates/index-check.yml"];
-const LOCAL = "bin/anchor-watch-local";
-const PLUGS = [...TEMPLATES, LOCAL];
+const LOCAL = "plugin/bin/anchor-watch-local";
+const MANIFEST = "plugin/.claude-plugin/plugin.json";
+const PLUGS = [...TEMPLATES, LOCAL, MANIFEST];
 
 // Built, not written out, so this file carries no literal of its own.
 const IMAGE = ["docker.io", "boomshadow", "anchor-watch"].join("/");
@@ -26,6 +27,7 @@ const inUse = {
   "templates/drift-check.yml": (v) => `spec:\n  inputs:\n    image:\n      default: ${ref(v)}\n`,
   "templates/index-check.yml": (v) => `spec:\n  inputs:\n    image:\n      default: ${ref(v)}\n`,
   [LOCAL]: (v) => `#!/usr/bin/env bash\nIMAGE="\${ANCHOR_WATCH_IMAGE:-${ref(v)}}"\n`,
+  [MANIFEST]: (v) => `{\n  "name": "anchored-development",\n  "version": "${v}",\n  "description": "Skills."\n}\n`,
 };
 
 /** Runs version.sh with `args` at `root` under POSIX sh. */
@@ -46,7 +48,7 @@ function track(root) {
 }
 
 /**
- * A git work tree holding the three plugs, plug i naming `versions[i]` (or the
+ * A git work tree holding the plugs, plug i naming `versions[i]` (or the
  * first), with release notes for the first version unless `notes` is false.
  * Everything is tracked.
  */
@@ -69,7 +71,7 @@ test("check passes when every plug names the same version and its notes exist", 
 test("check fails when one plug names another version", () => {
   const result = version(plugs(["5.0.0", "5.0.0", "4.3.0"]), "check");
   assert.equal(result.code, 1);
-  assert.match(result.stderr, /bin\/anchor-watch-local names 4\.3\.0, but another plug names 5\.0\.0/);
+  assert.match(result.stderr, /plugin\/bin\/anchor-watch-local names 4\.3\.0, but another plug names 5\.0\.0/);
 });
 
 test("check reads the literal on the line in use, not one in a comment", () => {
@@ -87,7 +89,31 @@ test("check fails when a plug's other literal disagrees with the one in use", ()
   track(root);
   const result = version(root, "check");
   assert.equal(result.code, 1);
-  assert.match(result.stderr, /bin\/anchor-watch-local uses 5\.0\.0 but also names 4\.3\.0/);
+  assert.match(result.stderr, /plugin\/bin\/anchor-watch-local uses 5\.0\.0 but also names 4\.3\.0/);
+});
+
+test("check fails when the plugin manifest names another version", () => {
+  const result = version(plugs(["5.0.0", "5.0.0", "5.0.0", "4.3.0"]), "check");
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /plugin\/\.claude-plugin\/plugin\.json names 4\.3\.0, but another plug names 5\.0\.0/);
+});
+
+test("check fails when the plugin manifest states no version", () => {
+  const root = plugs(["5.0.0"]);
+  write(root, MANIFEST, `{\n  "name": "anchored-development"\n}\n`);
+  track(root);
+  const result = version(root, "check");
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /plugin\/\.claude-plugin\/plugin\.json must state its version exactly once; found 0/);
+});
+
+test("a tracked link to a plug is not a stray literal", () => {
+  const root = plugs(["5.0.0"]);
+  mkdirSync(join(root, "bin"), { recursive: true });
+  symlinkSync("../plugin/bin/anchor-watch-local", join(root, "bin", "anchor-watch-local"));
+  track(root);
+  const result = version(root, "check");
+  assert.equal(result.code, 0, result.stderr);
 });
 
 test("check exits 2 when a listed plug is missing", () => {
@@ -206,6 +232,12 @@ test("usage errors exit 2", () => {
 });
 
 // The plugs as they ship.
+
+test("bin/anchor-watch-local is a link to the plugin's local plug", () => {
+  const link = join(ROOT, "bin", "anchor-watch-local");
+  assert.ok(lstatSync(link).isSymbolicLink());
+  assert.equal(realpathSync(link), realpathSync(join(ROOT, LOCAL)));
+});
 
 test("the shipped plugs name one version", () => {
   const root = tempDir();

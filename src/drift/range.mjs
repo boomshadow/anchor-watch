@@ -2,8 +2,10 @@
  * Which two commits a drift check compares (SPEC-002, "Choosing the commits").
  *
  * Explicit --base/--head win. Otherwise the CI environment decides: a GitLab
- * merge request pipeline, a GitLab branch pipeline on a branch other than the
- * default, or a GitHub pull_request event. Outside CI the default is the
+ * merge request pipeline (including merged results and merge trains), a GitLab
+ * branch pipeline on a branch other than the default, or a GitHub pull_request
+ * event. pull_request_target is never served: it runs with the base
+ * repository's secrets on changes from forks. Outside CI the default is the
  * change on the checked-out branch: from where HEAD left the remote's default
  * branch, to HEAD. Anything else is an error, never a guess.
  */
@@ -62,10 +64,28 @@ export function determineRange(root, args, env) {
   }
 
   // GitLab merge request pipeline. The diff base is already the merge base.
+  // In a merged results or merge train pipeline the commit is a merge of the
+  // source branch into the target branch, so the target branch's commit is
+  // the base: from the diff base, the target branch's own later commits would
+  // show up as part of the change.
   const mrBase = env.CI_MERGE_REQUEST_DIFF_BASE_SHA;
   const commitSha = env.CI_COMMIT_SHA;
   if (mrBase && commitSha) {
     unshallow(root);
+    const merged = env.CI_MERGE_REQUEST_EVENT_TYPE === "merged_result" || env.CI_MERGE_REQUEST_EVENT_TYPE === "merge_train";
+    if (merged) {
+      const target = env.CI_MERGE_REQUEST_TARGET_BRANCH_SHA;
+      if (!target) {
+        throw new DriftError(
+          `A ${env.CI_MERGE_REQUEST_EVENT_TYPE} pipeline without CI_MERGE_REQUEST_TARGET_BRANCH_SHA has no base to compare with.`,
+        );
+      }
+      return {
+        base: mustResolve(root, target, "CI_MERGE_REQUEST_TARGET_BRANCH_SHA"),
+        head: mustResolve(root, commitSha, "CI_COMMIT_SHA"),
+        mode: "gitlab-merged-result",
+      };
+    }
     return {
       base: mustResolve(root, mrBase, "CI_MERGE_REQUEST_DIFF_BASE_SHA"),
       head: mustResolve(root, commitSha, "CI_COMMIT_SHA"),
@@ -89,9 +109,11 @@ export function determineRange(root, args, env) {
     return { base: mergeBase(root, `refs/remotes/origin/${defaultBranch}`, head), head, mode: "gitlab-branch" };
   }
 
-  // GitHub pull request.
+  // GitHub pull request. Only pull_request: a pull_request_target workflow runs
+  // with the base repository's secrets on a fork's change, and falls through to
+  // the unrecognised-CI refusal below.
   const event = env.GITHUB_EVENT_NAME;
-  if ((event === "pull_request" || event === "pull_request_target") && env.GITHUB_EVENT_PATH) {
+  if (event === "pull_request" && env.GITHUB_EVENT_PATH) {
     let payload;
     try {
       payload = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf-8"));

@@ -35,8 +35,13 @@ documents — do not load every spec and ADR.
 
 The change is always provided in the prompt: the diff between a base commit and
 a head commit, either inline or, when it is too large to include, in a file the
-prompt names for you to read in full. Your working directory is a checkout of
-the head commit. Never determine the diff yourself.
+prompt names for you to read in full.
+
+You have the files of both commits and nothing else: your working directory
+holds the files of the head commit, the state after the change, and the prompt
+names a directory holding the files of the base commit, the state before it.
+Compare a file before and after by reading it in both. You have no shell and no
+git, so no history: the diff and the two sets of files are the whole evidence.
 
 If the provided diff cannot be read, say so explicitly. Do not assume,
 fabricate, or infer a diff.

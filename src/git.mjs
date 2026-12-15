@@ -8,15 +8,16 @@ import { spawnSync } from "node:child_process";
 export class GitError extends Error {}
 
 /**
- * Runs `git -C <cwd> <args...>` and returns stdout as a Buffer.
+ * Runs `git -C <cwd> <args...>` and returns stdout as a Buffer. `env` adds to
+ * the environment.
  * Throws GitError with git's own message when git exits non-zero, unless
  * `allowFailure` is set, in which case it returns null instead.
  */
-export function git(cwd, args, { allowFailure = false } = {}) {
+export function git(cwd, args, { allowFailure = false, env = {} } = {}) {
   const result = spawnSync("git", ["-C", cwd, ...args], {
     encoding: "buffer",
     maxBuffer: 512 * 1024 * 1024,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...env },
   });
   if (result.error) {
     throw new GitError(`cannot run git: ${result.error.message}`);

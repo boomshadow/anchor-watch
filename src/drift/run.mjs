@@ -1,7 +1,7 @@
 /**
  * `anchor-watch drift` (SPEC-002): the one-shot a CI job runs. It prepares a
  * run, runs the image's own `claude` with the prepared arguments in the head
- * checkout, and judges the output, exactly the three steps a developer's
+ * export, and judges the output, exactly the three steps a developer's
  * machine runs through the local plug.
  */
 

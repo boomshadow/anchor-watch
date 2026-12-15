@@ -17,9 +17,9 @@ import {
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, test } from "node:test";
-import { claudeArgs, INSTRUCTIONS, MAX_INLINE_DIFF, READ_ONLY_GIT, SCHEMA } from "../src/drift/prepare.mjs";
+import { claudeArgs, INSTRUCTIONS, MAX_INLINE_DIFF, SCHEMA, TOOLS } from "../src/drift/prepare.mjs";
 import { determineRange } from "../src/drift/range.mjs";
-import { schemaProblem } from "../src/drift/verdict.mjs";
+import { printable, schemaProblem } from "../src/drift/verdict.mjs";
 import { CLI, commit, ENV, git, tempDir, write } from "./helpers.mjs";
 
 const STUBS = join(dirname(fileURLToPath(import.meta.url)), "stubs");
@@ -115,6 +115,32 @@ describe("choosing the commits", () => {
     assert.deepEqual(determineRange(repo, {}, env), { base, head, mode: "gitlab-merge-request" });
   });
 
+  for (const type of ["merged_result", "merge_train"]) {
+    test(`a GitLab ${type} pipeline compares the target branch's commit with the merge commit`, () => {
+      const { repo, base } = changeRepo();
+      git(repo, "checkout", "-q", "main");
+      write(repo, "README.md", "merged to main after the branch was cut\n");
+      commit(repo, "later on main");
+      const target = rev(repo, "HEAD");
+      git(repo, "merge", "-q", "--no-ff", "-m", "merged result", "change");
+      const merge = rev(repo, "HEAD");
+      const env = {
+        CI: "true",
+        CI_MERGE_REQUEST_EVENT_TYPE: type,
+        CI_MERGE_REQUEST_DIFF_BASE_SHA: base,
+        CI_MERGE_REQUEST_TARGET_BRANCH_SHA: target,
+        CI_COMMIT_SHA: merge,
+      };
+      assert.deepEqual(determineRange(repo, {}, env), { base: target, head: merge, mode: "gitlab-merged-result" });
+    });
+  }
+
+  test("a merged results pipeline without the target branch's commit exits 2", () => {
+    const { repo, base, head } = changeRepo();
+    const env = { CI: "true", CI_MERGE_REQUEST_EVENT_TYPE: "merged_result", CI_MERGE_REQUEST_DIFF_BASE_SHA: base, CI_COMMIT_SHA: head };
+    assert.throws(() => determineRange(repo, {}, env), /without CI_MERGE_REQUEST_TARGET_BRANCH_SHA/);
+  });
+
   test("a GitLab branch pipeline compares from the merge base with the default branch, not its tip", () => {
     const { repo: origin, base } = changeRepo();
     git(origin, "checkout", "-q", "main");
@@ -142,6 +168,14 @@ describe("choosing the commits", () => {
     writeFileSync(event, JSON.stringify({ pull_request: { base: { sha: rev(repo, "main") }, head: { sha: head } } }));
     const env = { CI: "true", GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "pull_request", GITHUB_EVENT_PATH: event };
     assert.deepEqual(determineRange(repo, {}, env), { base, head, mode: "github-pull-request" });
+  });
+
+  test("a GitHub pull_request_target event is refused, because it runs with secrets on forks' changes", () => {
+    const { repo, base, head } = changeRepo();
+    const event = join(tempDir(), "event.json");
+    writeFileSync(event, JSON.stringify({ pull_request: { base: { sha: base }, head: { sha: head } } }));
+    const env = { CI: "true", GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "pull_request_target", GITHUB_EVENT_PATH: event };
+    assert.throws(() => determineRange(repo, {}, env), /Cannot determine what to check in this CI pipeline/);
   });
 
   test("a GitHub event without pull request commits exits 2", () => {
@@ -187,12 +221,12 @@ describe("preparing a run", () => {
     const prompt = readRun(runDir, "prompt.md");
     assert.match(prompt, new RegExp(`Analyze the diff of ${base}\\.\\.${head}`));
     assert.match(prompt, /<diff>\ndiff --git a\/src\/thing.js b\/src\/thing.js[\s\S]*\+export const thing = \(\) => 2;[\s\S]*<\/diff>/);
-    assert.deepEqual(runArgs(runDir), claudeArgs({ systemPromptPath: join(runDir, "system-prompt.md"), diffDir: null, model: null }));
+    assert.deepEqual(runArgs(runDir), claudeArgs({ systemPromptPath: join(runDir, "system-prompt.md"), readDirs: [join(runDir, "base")], model: null }));
     assert.equal(runCli(repo, driftEnv(), "drift", "verdict", "--run-dir", runDir).code, 2);
   });
 
-  test("the claude arguments are exactly the read-only set, with no git grep", () => {
-    const args = claudeArgs({ systemPromptPath: "/run/system-prompt.md", diffDir: null, model: null });
+  test("the claude arguments are exactly the read-only set: no shell and no approvals", () => {
+    const args = claudeArgs({ systemPromptPath: "/run/system-prompt.md", readDirs: ["/run/base"], model: null });
     assert.deepEqual(args, [
       "-p",
       "--restricted",
@@ -200,14 +234,7 @@ describe("preparing a run", () => {
       "--setting-sources",
       "",
       "--tools",
-      "Read,Glob,Grep,Bash",
-      "--allowedTools",
-      "Bash(git diff *)",
-      "Bash(git log *)",
-      "Bash(git show *)",
-      "Bash(git merge-base *)",
-      "Bash(git ls-files *)",
-      "Bash(git blame *)",
+      "Read,Glob,Grep",
       "--permission-mode",
       "dontAsk",
       "--output-format",
@@ -217,9 +244,11 @@ describe("preparing a run", () => {
       "--system-prompt-file",
       "/run/system-prompt.md",
       "--no-session-persistence",
+      "--add-dir",
+      "/run/base",
     ]);
-    assert.ok(!READ_ONLY_GIT.includes("grep"));
-    assert.ok(!args.some((a) => /git grep/.test(a)));
+    assert.deepEqual(TOOLS, ["Read", "Glob", "Grep"]);
+    assert.ok(!args.some((a) => /Bash|Write|Edit|allowedTools|allowed-tools|dangerously|bypass/i.test(a)), args.join(" "));
   });
 
   test("ANCHOR_WATCH_MODEL selects the model", () => {
@@ -230,14 +259,32 @@ describe("preparing a run", () => {
     runCli(repo, driftEnv(), "drift", "verdict", "--run-dir", runDir);
   });
 
-  test("the checkout holds the committed head, not the working tree", () => {
+  test("the head export holds the committed head, not the working tree, and is not a git work tree", () => {
     const { repo } = changeRepo();
     write(repo, "src/thing.js", "uncommitted edit\n");
     write(repo, "untracked.txt", "not committed\n");
+    const before = git(repo, "status", "--porcelain");
     const runDir = prepareRun(repo, driftEnv(), "--base", "main", "--head", "change");
     assert.equal(readRun(runDir, "head/src/thing.js"), "export const thing = () => 2;\n");
     assert.ok(!existsSync(join(runDir, "head", "untracked.txt")));
-    assert.equal(git(join(runDir, "head"), "rev-parse", "HEAD").trim(), rev(repo, "change"));
+    assert.ok(!existsSync(join(runDir, "head", ".git")));
+    assert.ok(!existsSync(join(runDir, "export.index")));
+    // The repository's own index, working tree and worktree list are untouched.
+    assert.equal(git(repo, "status", "--porcelain"), before);
+    assert.equal(worktrees(repo).length, 1);
+    runCli(repo, driftEnv(), "drift", "verdict", "--run-dir", runDir);
+  });
+
+  test("the base export holds the base commit's files, for the agent to compare", () => {
+    const { repo } = changeRepo();
+    const runDir = prepareRun(repo, driftEnv(), "--base", "main", "--head", "change");
+    assert.equal(readRun(runDir, "base/src/thing.js"), "export const thing = () => 1;\n");
+    assert.equal(readRun(runDir, "base/docs/specs/SPEC-001-thing.md"), "---\ntitle: Thing\n---\nThe thing returns 1.\n");
+    assert.ok(!existsSync(join(runDir, "base", ".git")));
+    const prompt = readRun(runDir, "prompt.md");
+    assert.match(prompt, new RegExp(`${join(runDir, "base")} holds the files of the base commit`));
+    assert.match(prompt, /There is no shell and no git\./);
+    assert.deepEqual(runArgs(runDir).slice(-2), ["--add-dir", join(runDir, "base")]);
     runCli(repo, driftEnv(), "drift", "verdict", "--run-dir", runDir);
   });
 
@@ -317,11 +364,11 @@ describe("preparing a run", () => {
     const runDir = prepareRun(repo, driftEnv(), "--base", "main", "--head", "change");
     const prompt = readRun(runDir, "prompt.md");
     assert.doesNotMatch(prompt, /<diff>/);
-    assert.match(prompt, new RegExp(`The full diff is in ${join(runDir, "diff.patch")}`));
+    assert.match(prompt, new RegExp(`The full diff is in ${join(runDir, "diff", "diff.patch")}`));
     assert.match(prompt, /<diff-stat>[\s\S]*big.txt[\s\S]*<\/diff-stat>/);
-    assert.match(readRun(runDir, "diff.patch"), /^diff --git/);
+    assert.match(readRun(runDir, "diff/diff.patch"), /^diff --git/);
     const args = runArgs(runDir);
-    assert.deepEqual(args.slice(-2), ["--add-dir", runDir]);
+    assert.deepEqual(args.slice(-3), ["--add-dir", join(runDir, "base"), join(runDir, "diff")]);
     runCli(repo, driftEnv(), "drift", "verdict", "--run-dir", runDir);
   });
 
@@ -367,6 +414,23 @@ describe("judging a run", () => {
     assert.equal(result.code, 2);
     assert.match(result.stdout, /DENIED: Bash: cat \/etc\/hosts/);
     assert.match(result.stderr, /1 tool call\(s\) were denied/);
+  });
+
+  test("an error result reported as success says so without calling it success", () => {
+    const result = judgeOutput(JSON.stringify({ type: "result", subtype: "success", is_error: true, result: "Not logged in" }));
+    assert.equal(result.code, 2);
+    assert.match(result.stderr, /claude ended with an error\.\nNot logged in/);
+    assert.doesNotMatch(result.stderr, /\(success\)/);
+  });
+
+  test("control characters from the model are shown escaped, never printed raw", () => {
+    const hostile = { ...FINDING, justification: "a\u001b]0;title\u0007b\rc\u009bd\u202ee" };
+    const result = judgeOutput(output({ findings: [hostile], summary: "x\u001b[2Jy" }));
+    assert.equal(result.code, 1);
+    assert.doesNotMatch(result.stdout.replaceAll(/\u001b\[(?:1;33|0)m/g, ""), /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e]/);
+    assert.match(result.stdout, /Reason: {5}a\\u001b\]0;title\\u0007b\\u000dc\\u009bd\\u202ee/);
+    assert.match(result.stdout, /x\\u001b\[2Jy/);
+    assert.equal(printable("tab\tand\nnewline stay"), "tab\tand\nnewline stay");
   });
 
   test("an error result exits 2", () => {
@@ -456,7 +520,7 @@ describe("the one-shot", () => {
     const call = JSON.parse(readFileSync(log, "utf-8"));
     const runDir = dirname(call.cwd);
     assert.equal(call.cwd, join(runDir, "head"));
-    assert.deepEqual(call.args, claudeArgs({ systemPromptPath: join(runDir, "system-prompt.md"), diffDir: null, model: null }));
+    assert.deepEqual(call.args, claudeArgs({ systemPromptPath: join(runDir, "system-prompt.md"), readDirs: [join(runDir, "base")], model: null }));
     assert.match(call.stdin, /^Analyze the diff of /);
     assert.ok(!existsSync(runDir));
     assert.equal(worktrees(repo).length, 1);
@@ -503,8 +567,8 @@ describe("the local plug", () => {
     const runDir = prep[prep.indexOf("--run-dir") + 1];
     for (const call of [prep, judge]) {
       assert.deepEqual(call.slice(0, 4), ["run", "--rm", "--network", "none"]);
-      assert.ok(call.includes(`${repo}:${repo}`), "the repository is mounted at its own path");
-      assert.ok(call.includes(`${runDir}:${runDir}`), "the run directory is mounted at its own path");
+      assert.ok(call.includes(`type=bind,source=${repo},target=${repo}`), "the repository is mounted at its own path");
+      assert.ok(call.includes(`type=bind,source=${runDir},target=${runDir}`), "the run directory is mounted at its own path");
       assert.equal(call[call.indexOf("-u") + 1], `${process.getuid()}:${process.getgid()}`);
     }
     assert.deepEqual(prep.slice(prep.indexOf("anchor-watch")), ["anchor-watch", "drift", "prepare", "--run-dir", runDir, "--base", "main", "--head", "change"]);
@@ -512,7 +576,7 @@ describe("the local plug", () => {
     assert.ok(prep.includes("HOME=/tmp"));
     const call = JSON.parse(readFileSync(log, "utf-8"));
     assert.equal(call.cwd, join(runDir, "head"));
-    assert.deepEqual(call.args, claudeArgs({ systemPromptPath: join(runDir, "system-prompt.md"), diffDir: null, model: null }));
+    assert.deepEqual(call.args, claudeArgs({ systemPromptPath: join(runDir, "system-prompt.md"), readDirs: [join(runDir, "base")], model: null }));
     assert.ok(!existsSync(runDir));
     assert.equal(worktrees(repo).length, 1);
   });
@@ -532,6 +596,8 @@ describe("the local plug", () => {
     assert.equal(result.code, 2);
     assert.match(result.stderr, /claude 2\.1\.9 is older than 2\.1\.332/);
     assert.ok(!existsSync(log), "claude was not run");
+    // The verdict still ran, and judged the missing output.
+    assert.match(result.stderr, /claude produced no output/);
     assert.equal(worktrees(repo).length, 1);
     assert.deepEqual(readdirSync(result.tmp), []);
   });
@@ -551,7 +617,26 @@ describe("the local plug", () => {
     git(repo, "worktree", "add", "-q", "--detach", linked, "change");
     const result = plug(linked, {}, "drift", "--base", "main", "--head", "change");
     assert.equal(result.code, 0, result.stderr);
-    assert.ok(result.calls[0].includes(`${join(repo, ".git")}:${join(repo, ".git")}`));
+    assert.ok(result.calls[0].includes(`type=bind,source=${join(repo, ".git")},target=${join(repo, ".git")}`));
+  });
+
+  for (const code of ["125", "126", "127"]) {
+    test(`docker failing to run the image (exit ${code}) exits 2 with a message`, () => {
+      const { repo } = changeRepo();
+      const result = plug(repo, { STUB_DOCKER_FAIL: code }, "drift", "--base", "main", "--head", "change");
+      assert.equal(result.code, 2);
+      assert.match(result.stderr, new RegExp(`docker could not run .* \\(exit ${code}\\)`));
+    });
+  }
+
+  test("a repository path containing a comma is refused, since docker cannot mount it", () => {
+    const parent = join(realpathSync(tempDir()), "a,b");
+    mkdirSync(parent);
+    git(parent, "init", "-q", "-b", "main");
+    const result = plug(parent, {}, "--version");
+    assert.equal(result.code, 2);
+    assert.match(result.stderr, /contains a comma/);
+    assert.equal(result.calls.length, 0);
   });
 
   test("passes any other command to the image's anchor-watch in the current directory", () => {

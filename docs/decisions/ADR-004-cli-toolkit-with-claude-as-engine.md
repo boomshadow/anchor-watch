@@ -1,6 +1,6 @@
 ---
 title: "The Image Is a CLI Toolkit, and claude Is Only the Engine"
-description: "Everything deterministic about a drift check — choosing the commits, the diff, the head checkout, the instructions, the prompt, the exact claude arguments and judging the verdict — is `anchor-watch drift prepare` and `anchor-watch drift verdict` in the image. Between them, `claude -p` runs the model: the image's own in CI (`anchor-watch drift`), the developer's own through bin/anchor-watch-local on a developer's machine, with their existing login. The image ships Claude Code from @anthropic-ai/claude-code rather than through the Agent SDK. Rejected: the Agent SDK's in-process loop, a host-side reimplementation of the check, and running the whole check in a container with a separate token for local use."
+description: "Everything deterministic about a drift check — choosing the commits, the diff, the exports of the head and base commits, the instructions, the prompt, the exact claude arguments and judging the verdict — is `anchor-watch drift prepare` and `anchor-watch drift verdict` in the image. Between them, `claude -p` runs the model: the image's own in CI (`anchor-watch drift`), the developer's own through bin/anchor-watch-local on a developer's machine, with their existing login. The image ships Claude Code from @anthropic-ai/claude-code rather than through the Agent SDK. Rejected: the Agent SDK's in-process loop, a host-side reimplementation of the check, and running the whole check in a container with a separate token for local use."
 status: accepted
 tags: [architecture, drift-detection, cli, claude, docker-image, local-plug, plugs, authentication, claude-code]
 ---
@@ -19,8 +19,8 @@ Claude Code's print mode (`claude -p`) takes every setting the check needs as ar
 
 The anchor-watch image is a CLI toolkit that holds every deterministic part of the check, and `claude -p` is only the engine that runs the model between two of its commands (SPEC-002):
 
-1. **`anchor-watch drift prepare`** (in the image) chooses the two commits, builds the diff, makes a checkout of the head commit, assembles the instructions and the prompt, and writes the verdict schema and the exact `claude` arguments to a run directory.
-2. **`claude -p`** runs with those arguments, in the checkout, with the prompt on standard input.
+1. **`anchor-watch drift prepare`** (in the image) chooses the two commits, builds the diff, exports the files of the head and base commits, assembles the instructions and the prompt, and writes the verdict schema and the exact `claude` arguments to a run directory.
+2. **`claude -p`** runs with those arguments, in the head commit's export, with the prompt on standard input.
 3. **`anchor-watch drift verdict`** (in the image) judges the output, prints the findings, sets the exit code, and removes the run.
 
 Where `claude` runs is the only difference between environments:

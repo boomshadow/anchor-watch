@@ -1,4 +1,5 @@
 {
+  "name": "anchor-watch",
   "private": true,
   "type": "module",
   "dependencies": {

@@ -8,22 +8,23 @@
  * denial fails it whatever it found.
  */
 
-import { existsSync, readFileSync, rmdirSync, rmSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
-import { git } from "../git.mjs";
+import { readFileSync, rmdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
 
 const META = "meta.json";
 // Everything prepare writes, plus claude's output. Cleanup removes exactly these.
 const RUN_ENTRIES = [
-  "meta.json",
+  "head",
+  "base",
+  "diff",
+  "export.index",
   "system-prompt.md",
   "prompt.md",
   "verdict.schema.json",
   "claude-args",
   "claude-min-version",
-  "diff.patch",
   "claude-output.json",
-  "head",
+  "meta.json",
 ];
 
 function readMeta(runDir) {
@@ -36,26 +37,17 @@ function readMeta(runDir) {
 }
 
 /**
- * Removes a run: the head checkout (as a git worktree, then pruned) and every
- * file a run writes. Nothing else in the directory is touched, and the
- * directory itself is removed only when prepare created it or it is left
- * empty. Never throws.
+ * Removes a run: every entry a run writes, `meta.json` last so a run that
+ * cannot be fully removed is still recognised as one. Nothing else in the
+ * directory is touched, and the directory itself is removed when that leaves it
+ * empty (a mount point stays, for its owner to remove). The exports are plain
+ * directories, so the repository holds nothing to clean. Never throws.
  */
 export function cleanup(runDir) {
-  const meta = readMeta(runDir);
-  if (meta === null) return;
-  const worktree = join(runDir, "head");
-  if (typeof meta.repo === "string" && isAbsolute(meta.repo) && existsSync(worktree)) {
-    try {
-      git(meta.repo, ["worktree", "remove", "--force", worktree], { allowFailure: true });
-      git(meta.repo, ["worktree", "prune"], { allowFailure: true });
-    } catch {
-      // Removing the files below is still worth doing.
-    }
-  }
+  if (readMeta(runDir) === null) return;
   for (const entry of RUN_ENTRIES) {
     try {
-      rmSync(join(runDir, entry), { recursive: entry === "head", force: true });
+      rmSync(join(runDir, entry), { recursive: true, force: true });
     } catch {
       // Best effort: a leftover file must not hide the verdict.
     }
@@ -83,6 +75,18 @@ export function schemaProblem(output) {
   return null;
 }
 
+// Text from the model or the repository, made safe to print: C0 control
+// characters other than tab and newline (ESC and lone carriage returns among
+// them), DEL, C1 controls and bidirectional overrides are shown as \u escapes,
+// so output cannot move the cursor, rewrite earlier lines, or reorder text in a
+// terminal or a CI log.
+export function printable(value) {
+  return String(value).replace(
+    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+}
+
 // A bold rule line marks where each block starts. GitLab's job log drops
 // empty lines, so a blank line cannot separate findings there.
 function heading(out, title) {
@@ -95,14 +99,14 @@ function formatFindings(out, result) {
   findings.forEach((f, i) => {
     const location = f.lines ? `${f.file}:${f.lines}` : f.file;
     heading(out, `Drift finding ${i + 1} of ${findings.length}`);
-    out(`DRIFT: ${location}`);
-    out(`  Affected:   ${f.affected_artifact}`);
-    out(`  Reason:     ${f.justification}`);
-    out(`  Suggestion: ${f.suggestion}`);
+    out(`DRIFT: ${printable(location)}`);
+    out(`  Affected:   ${printable(f.affected_artifact)}`);
+    out(`  Reason:     ${printable(f.justification)}`);
+    out(`  Suggestion: ${printable(f.suggestion)}`);
   });
   if (result.summary) {
     heading(out, "Summary");
-    out(result.summary);
+    out(printable(result.summary));
   }
 }
 
@@ -140,7 +144,7 @@ function judge(runDir, meta, out, err) {
     result = JSON.parse(text);
   } catch {
     err("anchor-watch drift: claude's output is not JSON:");
-    err(text.slice(0, 2000));
+    err(printable(text.slice(0, 2000)));
     return 2;
   }
   if (result === null || typeof result !== "object" || Array.isArray(result)) {
@@ -153,12 +157,13 @@ function judge(runDir, meta, out, err) {
   const denials = Array.isArray(result.permission_denials) ? result.permission_denials : [];
   if (denials.length > 0) {
     heading(out, `Denied tool calls (${denials.length})`);
-    for (const d of denials) out(`DENIED: ${d?.tool_name}: ${describeDenial(d)}`);
+    for (const d of denials) out(`DENIED: ${printable(d?.tool_name)}: ${printable(describeDenial(d))}`);
   }
 
   if (result.is_error === true || (result.subtype !== undefined && result.subtype !== "success")) {
-    err(`anchor-watch drift: claude ended with an error (${result.subtype ?? "error"}).`);
-    if (typeof result.result === "string" && result.result !== "") err(result.result.slice(0, 2000));
+    const kind = result.subtype !== undefined && result.subtype !== "success" ? ` (${printable(result.subtype)})` : "";
+    err(`anchor-watch drift: claude ended with an error${kind}.`);
+    if (typeof result.result === "string" && result.result !== "") err(printable(result.result.slice(0, 2000)));
     return 2;
   }
   const structured = result.structured_output;

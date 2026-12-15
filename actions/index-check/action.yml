@@ -1,0 +1,12 @@
+# anchor-watch index-check: a GitHub Action that fails when docs/specs/INDEX.md
+# or docs/decisions/INDEX.md is stale (SPEC-003). It runs
+# `anchor-watch index --check` in the anchor-watch image, the same command the
+# GitLab component runs. It needs no credential, so it runs on any event,
+# pull requests from forks included.
+name: anchor-watch index-check
+description: Fails when the spec or ADR index is stale against the documents' frontmatter.
+author: boomshadow
+runs:
+  using: docker
+  image: docker://docker.io/boomshadow/anchor-watch:5.0.0
+  args: [anchor-watch, index, --check]

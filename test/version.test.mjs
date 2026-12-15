@@ -1,6 +1,7 @@
 // Tests for scripts/version.sh, the version every plug pins (ADR-006,
 // SPEC-003), and for the plugs as they ship: the components in templates/, the
-// local plug and the Claude Code plugin's manifest.
+// GitHub Actions in actions/, the local plug and the Claude Code plugin's
+// manifest and marketplace.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -13,10 +14,11 @@ import { ENV, git, tempDir } from "./helpers.mjs";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = join(ROOT, "scripts", "version.sh");
 const TEMPLATES = ["templates/drift-check.yml", "templates/index-check.yml"];
+const ACTIONS = ["actions/drift-check/action.yml", "actions/index-check/action.yml"];
 const LOCAL = "plugin/bin/anchor-watch-local";
 const MANIFEST = "plugin/.claude-plugin/plugin.json";
 const MARKET = ".claude-plugin/marketplace.json";
-const PLUGS = [...TEMPLATES, LOCAL, MANIFEST, MARKET];
+const PLUGS = [...TEMPLATES, ...ACTIONS, LOCAL, MANIFEST, MARKET];
 
 // Built, not written out, so this file carries no literal of its own.
 const IMAGE = ["docker.io", "boomshadow", "anchor-watch"].join("/");
@@ -27,6 +29,8 @@ const SEMVER = String.raw`\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?`;
 const inUse = {
   "templates/drift-check.yml": (v) => `spec:\n  inputs:\n    image:\n      default: ${ref(v)}\n`,
   "templates/index-check.yml": (v) => `spec:\n  inputs:\n    image:\n      default: ${ref(v)}\n`,
+  "actions/drift-check/action.yml": (v) => `runs:\n  using: docker\n  image: docker://${ref(v)}\n`,
+  "actions/index-check/action.yml": (v) => `runs:\n  using: docker\n  image: docker://${ref(v)}\n`,
   [LOCAL]: (v) => `#!/usr/bin/env bash\nIMAGE="\${ANCHOR_WATCH_IMAGE:-${ref(v)}}"\n`,
   [MANIFEST]: (v) => `{\n  "name": "anchored-development",\n  "version": "${v}",\n  "description": "Skills."\n}\n`,
   [MARKET]: (v) =>
@@ -52,7 +56,7 @@ function track(root) {
 }
 
 /**
- * A git work tree holding the plugs, plug i naming `versions[i]` (or the
+ * A git work tree holding every plug, plug i naming `versions[i]` (or the
  * first), with release notes for the first version unless `notes` is false.
  * Everything is tracked.
  */
@@ -73,7 +77,7 @@ test("check passes when every plug names the same version and its notes exist", 
 });
 
 test("check fails when one plug names another version", () => {
-  const result = version(plugs(["5.0.0", "5.0.0", "4.3.0"]), "check");
+  const result = version(plugs(PLUGS.map((path) => (path === LOCAL ? "4.3.0" : "5.0.0"))), "check");
   assert.equal(result.code, 1);
   assert.match(result.stderr, /plugin\/bin\/anchor-watch-local names 4\.3\.0, but another plug names 5\.0\.0/);
 });
@@ -97,13 +101,13 @@ test("check fails when a plug's other literal disagrees with the one in use", ()
 });
 
 test("check fails when the plugin manifest names another version", () => {
-  const result = version(plugs(["5.0.0", "5.0.0", "5.0.0", "4.3.0"]), "check");
+  const result = version(plugs(PLUGS.map((path) => (path === MANIFEST ? "4.3.0" : "5.0.0"))), "check");
   assert.equal(result.code, 1);
   assert.match(result.stderr, /plugin\/\.claude-plugin\/plugin\.json names 4\.3\.0, but another plug names 5\.0\.0/);
 });
 
 test("check fails when the marketplace pins the plugin to another release", () => {
-  const result = version(plugs(["5.0.0", "5.0.0", "5.0.0", "5.0.0", "4.3.0"]), "check");
+  const result = version(plugs(PLUGS.map((path) => (path === MARKET ? "4.3.0" : "5.0.0"))), "check");
   assert.equal(result.code, 1);
   assert.match(result.stderr, /\.claude-plugin\/marketplace\.json names 4\.3\.0, but another plug names 5\.0\.0/);
 });
@@ -350,3 +354,27 @@ test("templates/drift-check.yml compares its boolean inputs as quoted strings", 
   assert.match(body, /'"\$\[\[ inputs\.skip_renovate \]\]" == "true" && /);
   assert.match(body, /'"\$\[\[ inputs\.branch_pipelines \]\]" == "false"'/);
 });
+
+// The GitHub Actions as they ship (SPEC-003, ADR-008): Docker actions that run
+// the release's image with the same command as the matching component.
+for (const [name, args] of [
+  ["drift-check", ["anchor-watch", "drift"]],
+  ["index-check", ["anchor-watch", "index", "--check"]],
+]) {
+  test(`actions/${name}/action.yml is a Docker action running ${args.join(" ")} in the release's image`, () => {
+    const text = readFileSync(join(ROOT, "actions", name, "action.yml"), "utf-8");
+    const runs = text.slice(text.indexOf("\nruns:\n"));
+    assert.match(runs, /^ {2}using: docker$/m);
+    assert.match(runs, new RegExp(`^ {2}image: docker://${IMAGE.replaceAll(".", "\\.")}:${SEMVER}$`, "m"));
+    assert.match(runs, new RegExp(`^ {2}args: \\[${args.join(", ")}\\]$`, "m"));
+    // No inputs: the credential comes from the step's environment, never an input.
+    assert.doesNotMatch(text, /^inputs:/m);
+  });
+}
+
+for (const name of ["drift-check", "index-check"]) {
+  test(`actions/${name}/action.yml sets no environment: what the image does is the image's`, () => {
+    const text = readFileSync(join(ROOT, "actions", name, "action.yml"), "utf-8");
+    assert.doesNotMatch(text, /^ {2}env:/m);
+  });
+}

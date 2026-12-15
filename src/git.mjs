@@ -8,8 +8,32 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { realpathSync } from "node:fs";
 
 export class GitError extends Error {}
+
+// The real path of `path`, or null when it does not resolve.
+function realPath(path) {
+  try {
+    return realpathSync(path);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * True in a GitHub Actions job whose working repository is the job's own
+ * checkout: `cwd` and `$GITHUB_WORKSPACE` resolve to the same directory.
+ * GitHub runs a Docker action as root over that workspace, which the runner's
+ * own user owns, so git refuses it as another user's repository. It is the
+ * checkout this job made, so that one directory is trusted for git (ADR-008);
+ * a checkout anywhere else, a subdirectory included, is not.
+ */
+export function inGithubWorkspace(cwd, env = process.env) {
+  if (env.GITHUB_ACTIONS !== "true" || !env.GITHUB_WORKSPACE) return false;
+  const here = realPath(cwd);
+  return here !== null && here === realPath(env.GITHUB_WORKSPACE);
+}
 
 /**
  * Runs `git -C <cwd> <args...>` and returns stdout as a Buffer. `env` adds to
@@ -18,7 +42,10 @@ export class GitError extends Error {}
  * `allowFailure` is set, in which case it returns null instead.
  */
 export function git(cwd, args, { allowFailure = false, env = {} } = {}) {
-  const result = spawnSync("git", ["-C", cwd, "-c", "core.fsmonitor=false", ...args], {
+  // A command-line -c is protected configuration, which git honours for
+  // safe.directory; a repository's own configuration never is.
+  const trust = inGithubWorkspace(cwd) ? ["-c", `safe.directory=${realPath(cwd)}`] : [];
+  const result = spawnSync("git", ["-C", cwd, ...trust, "-c", "core.fsmonitor=false", ...args], {
     encoding: "buffer",
     maxBuffer: 512 * 1024 * 1024,
     env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...env },
@@ -39,11 +66,19 @@ export function git(cwd, args, { allowFailure = false, env = {} } = {}) {
 /**
  * git refuses to read a repository owned by another user unless it is listed
  * in safe.directory. Listing it is the repository owner's call, never this
- * tool's, so the refusal is explained instead of bypassed. Returns the
+ * tool's, so the refusal is explained instead of bypassed; the one exception
+ * is a GitHub Actions job's own workspace (inGithubWorkspace). Returns the
  * explanation for git's message, or null for any other failure.
  */
-export function explainOwnership(stderr) {
+export function explainOwnership(stderr, env = process.env) {
   if (!stderr.includes("detected dubious ownership")) return null;
+  if (env.GITHUB_ACTIONS === "true") {
+    return (
+      "git refuses to read this repository because it belongs to another user. In GitHub Actions, " +
+      "anchor-watch trusts only the job's own checkout at $GITHUB_WORKSPACE; a repository checked out " +
+      "anywhere else, such as into a subdirectory with actions/checkout's path:, is not supported."
+    );
+  }
   return (
     "git refuses to read this repository because it belongs to another user. " +
     "Run anchor-watch as the repository's owner; in a container, pass that user, " +

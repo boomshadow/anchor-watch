@@ -2,13 +2,13 @@
 
 This repo builds and publishes anchor-watch, the Docker image that carries Anchored
 Development tooling, and the plugs that run it: the GitLab CI/CD components in
-`templates/`, the local plug `bin/anchor-watch-local`, and the Claude Code plugin in
-`plugin/`. The image ships the `anchor-watch` command, which checks a change for drift
-(`anchor-watch drift`) and generates and checks spec and ADR indexes (`anchor-watch
-index`). Drift detection runs
-`claude -p`: in CI the image's own Claude Code, the official musl binary from
-`@anthropic-ai/claude-code`'s platform package, symlinked onto `PATH` as `claude`; on a
-developer's machine the developer's own, through `bin/anchor-watch-local`.
+`templates/`, the GitHub Actions in `actions/`, the local plug `bin/anchor-watch-local`,
+and the Claude Code plugin in `plugin/`. The image ships the `anchor-watch` command, which
+checks a change for drift (`anchor-watch drift`) and generates and checks spec and ADR
+indexes (`anchor-watch index`). Drift detection runs `claude -p`: in CI the image's own
+Claude Code, the official musl binary from `@anthropic-ai/claude-code`'s platform
+package, symlinked onto `PATH` as `claude`; on a developer's machine the developer's own,
+through `bin/anchor-watch-local`.
 
 The build is two-stage: `npm ci` runs in a `node:<version>-alpine<X.Y>` stage, and the
 runtime is a bare `alpine` of the same release with the `node` binary copied in. npm is
@@ -83,12 +83,14 @@ it only by copying a newer release from anchored-development.
   any ref serves released plugin content only
 - `templates/` — the GitLab CI/CD components `drift-check` and `index-check` (SPEC-003),
   published to the CI/CD Catalog by each release and also usable as remote includes
+- `actions/` — the GitHub Actions `drift-check` and `index-check` (SPEC-003, ADR-008):
+  Docker actions that run the release's image with the components' commands
 - `scripts/version.sh` — rewrites and checks the version literal every plug carries
   (SPEC-003, ADR-006); it is the one place a plug is registered, in its `PLUGS` list, or
   in `VERSIONS` for a version with no image around it (the plugin manifest and the
   marketplace entry's `ref`)
-- `default.json` — the Renovate preset consumers extend to update remote includes of the
-  components and a pinned plugin marketplace; this repository's own Renovate config is
+- `default.json` — the Renovate preset consumers extend to update the components, the
+  GitHub Actions and a pinned plugin marketplace; this repository's own Renovate config is
   `renovate.json`
 - `test/` — tests for the command, the plugs and `scripts/version.sh`, run by the image's
   test stage; `test/stubs/` holds stand-ins for `claude` and `docker`, so no test calls a
@@ -135,8 +137,14 @@ it only by copying a newer release from anchored-development.
 
 ## Working on the plugs
 
-- **A plug holds no logic.** The components run one `anchor-watch` command; the local plug
-  is glue. Behaviour belongs in the command.
+- **A plug holds no logic.** The components and the GitHub Actions run one `anchor-watch`
+  command; the local plug is glue. Behaviour belongs in the command, such as skipping a
+  fork's pull request, which is `anchor-watch drift`'s (SPEC-002).
+- **The GitHub Actions are Docker actions with no inputs and no environment** (ADR-008):
+  the credential comes from the step's `env:`. In GitHub Actions the image's git wrapper
+  (`src/git.mjs`) trusts the job's own workspace, `GITHUB_WORKSPACE` by real path, and
+  nothing else, and the drift check writes nothing to its git directory. No workflow in
+  this repository runs them: this project's CI stays on GitLab.
 - **The components must also work as remote includes on GitLab 19.0**: `spec: inputs` only,
   never `$[[ component.* ]]` or input functions such as `default()`, one job per template,
   no `workflow:` or global keywords, and never a credential as an input.
@@ -148,7 +156,9 @@ it only by copying a newer release from anchored-development.
   release pull request, alongside the new `release-notes/<version>.md`. `lint:versions` fails a branch where the plugs
   disagree, their version has no release notes, or another tracked file carries a
   literal. A new plug goes in the script's `PLUGS` list (or `VERSIONS`, for a version
-  with no image around it), with the text around its literal on the line in use.
+  with no image around it), with the text around its literal on the line in use. This
+  repository's `renovate.json` keeps Renovate off the actions' image lines, which it would
+  otherwise bump or digest-pin.
 - **Skills run the plugin's own plug**, as `"${CLAUDE_PLUGIN_ROOT}/bin/anchor-watch-local"`,
   and pre-approve exactly the commands they run in `allowed-tools`. Their frontmatter uses
   only Agent Skills fields (`name`, `description`, `compatibility`, `allowed-tools`, and

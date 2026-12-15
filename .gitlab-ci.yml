@@ -21,8 +21,8 @@
 # The tag is the pin (ADR-006). Release tags are immutable on Docker Hub (a
 # repository setting, managed in the opentofu repo), so once a version is published
 # its tag-to-digest mapping never changes and a pin can go stale but can never
-# break. Every plug carries the release version as a literal (scripts/version.sh
-# lists them), and the tag pipeline's first job (release:preflight) refuses a tag
+# break. Every plug registered in scripts/version.sh carries the release version
+# as a literal, and the tag pipeline's first job (release:preflight) refuses a tag
 # those literals do not name.
 #
 # The same release publishes the components in templates/ to the GitLab CI/CD

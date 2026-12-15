@@ -9,9 +9,9 @@ tags: [release, versioning, semver, tags, pinning, immutable-tags, docker-hub, c
 
 ## Context
 
-anchor-watch is one product under one version (ADR-001): the image, the GitLab components and the local plug ship together. A consumer pins a plug at a version, and the plug runs the image at a version. Those two versions have to be the same, or a component runs commands its image does not have.
+anchor-watch is one product under one version (ADR-001): the image and every plug that runs it ship together. A consumer pins a plug at a version, and the plug runs the image at a version. Those two versions have to be the same, or a component runs commands its image does not have.
 
-A plug is fetched by tag — `include: component:` at a version, a remote include whose URL holds the tag — so it can look nothing up when it runs. The version it runs has to be written into the file it is.
+A plug is fetched by tag — `include: component:` at a version, a remote include whose URL holds the tag, a GitHub Action used at a tag — so it can look nothing up when it runs. The version it runs has to be written into the file it is.
 
 The image's digest exists only once the tag pipeline has built it, after the tag that names the release, so a file in the tagged commit cannot carry the digest of the image that commit produces.
 
@@ -33,7 +33,7 @@ The security scans of a release run against the image the release would publish.
 
 **Published after the scans.** The tag pipeline builds the release image once and pushes it to the project's own GitLab registry as a candidate. The security jobs scan that candidate by digest. Only when all of them pass is it copied, unchanged, to Docker Hub, and the copy is checked to carry the scanned digest. A tag whose preflight or scans fail publishes nothing. It is never re-tagged: its version is gone for good, and the fix ships as the next version.
 
-**Renovate reads releases, not tags.** This repository's Renovate preset, and the central configuration for the maintainer's own repositories, read component versions from GitLab releases and remote-include versions from GitHub releases. A release exists only once its image is published, so Renovate never offers a version whose release failed.
+**Renovate reads releases, not tags.** This repository's Renovate preset, and the central configuration for the maintainer's own repositories, read component versions from GitLab releases, and remote-include and GitHub Action versions from GitHub releases. A release exists only once its image is published, so Renovate never offers a version whose release failed.
 
 **Releases and the Catalog.** Once the image is on Docker Hub, the pipeline creates the GitLab release with the CI `release:` keyword, which is also what publishes the components to the CI/CD Catalog under that version. The GitHub release is a copy of the GitLab one. Both releases are announcements made after the image exists and has passed its scans.
 

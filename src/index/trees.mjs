@@ -5,9 +5,10 @@
  * Both expose the same three operations, with paths relative to the
  * repository root:
  *
- *   isDirectory(dir)  true when dir exists and is a directory
- *   list(dir)         [{ name, kind }] where kind is "file", "symlink" or "other"
- *   read(path)        the file's bytes as a Buffer, or null when it does not exist
+ *   kind(path)  "absent", "directory", "file", "symlink" or "other"; a
+ *               symbolic link is reported as one, never followed
+ *   list(dir)   [{ name, kind }] where kind is "file", "symlink" or "other"
+ *   read(path)  the file's bytes as a Buffer, or null when it does not exist
  */
 
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
@@ -22,9 +23,12 @@ export class WorkingTree {
     this.label = "the working tree";
   }
 
-  isDirectory(dir) {
-    const stat = lstatSync(join(this.root, dir), { throwIfNoEntry: false });
-    return stat !== undefined && stat.isDirectory();
+  kind(path) {
+    const stat = lstatSync(join(this.root, path), { throwIfNoEntry: false });
+    if (stat === undefined) return "absent";
+    if (stat.isSymbolicLink()) return "symlink";
+    if (stat.isDirectory()) return "directory";
+    return stat.isFile() ? "file" : "other";
   }
 
   list(dir) {
@@ -74,8 +78,11 @@ export class CommitTree {
     return null;
   }
 
-  isDirectory(dir) {
-    return this.entry(dir)?.type === "tree";
+  kind(path) {
+    const found = this.entry(path);
+    if (found === null) return "absent";
+    if (found.type === "tree") return "directory";
+    return kindOf(found.mode, found.type);
   }
 
   list(dir) {

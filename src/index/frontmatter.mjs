@@ -48,7 +48,23 @@ const NON_STRING = new RegExp(
     ")$",
 );
 
-const KEY_LINE = /^([A-Za-z_][A-Za-z0-9_-]*):(?:[ \t]+(.*)|[ \t]*)$/;
+const KEY_LINE = /^([A-Za-z_][A-Za-z0-9_-]*):(?: +(.*)| *)$/;
+
+// Characters YAML reads as a line break, other than the newline that already
+// separates lines here. Inside a line they would end it early.
+const LINE_BREAK = /[\r\u2028\u2029]/;
+
+const TAB_MESSAGE = "a tab outside a quoted string: YAML does not accept tabs as indentation or separators; use spaces";
+
+// Rejects characters this reader does not accept anywhere in a line.
+function checkCharacters(line, lineNo) {
+  if (LINE_BREAK.test(line)) {
+    throw new FrontmatterError(lineNo, "contains a carriage return or a Unicode line or paragraph separator, which YAML reads as a line break");
+  }
+  if (NON_PRINTABLE.test(line)) {
+    throw new FrontmatterError(lineNo, "contains a control character YAML does not allow");
+  }
+}
 
 /**
  * Splits a document into its frontmatter lines and its body. The frontmatter
@@ -76,17 +92,18 @@ export function parseFrontmatter(lines) {
   while (i < lines.length) {
     const lineNo = i + 2;
     const line = lines[i];
-    if (NON_PRINTABLE.test(line)) {
-      throw new FrontmatterError(lineNo, "contains a control character YAML does not allow");
-    }
-    if (line.trim() === "" || /^[ \t]*#/.test(line)) {
+    checkCharacters(line, lineNo);
+    if (/^ *(?:#|$)/.test(line)) {
       i++;
       continue;
     }
-    if (/^[ \t]+-(?:[ \t]|$)/.test(line)) {
+    if (/^ *\t/.test(line)) {
+      throw new FrontmatterError(lineNo, TAB_MESSAGE);
+    }
+    if (/^ +-(?: |$)/.test(line)) {
       throw new FrontmatterError(lineNo, "indented line: a block sequence is not read; write the list inline, e.g. tags: [a, b]");
     }
-    if (/^[ \t]/.test(line)) {
+    if (/^ /.test(line)) {
       throw new FrontmatterError(
         lineNo,
         "indented line: only top-level `key: value` lines are supported (a value that continues onto the next line must be double-quoted)",
@@ -94,13 +111,17 @@ export function parseFrontmatter(lines) {
     }
     const match = line.match(KEY_LINE);
     if (!match) {
-      throw new FrontmatterError(lineNo, "not a `key: value` line");
+      const beforeValue = line.split(/["'[]/)[0];
+      throw new FrontmatterError(lineNo, beforeValue.includes("\t") ? TAB_MESSAGE : "not a `key: value` line");
     }
     const key = match[1];
     if (key in fields) {
       throw new FrontmatterError(lineNo, `duplicate key: ${key}`);
     }
     const raw = match[2] ?? "";
+    if (raw.startsWith("\t")) {
+      throw new FrontmatterError(lineNo, TAB_MESSAGE);
+    }
     if (raw.startsWith('"')) {
       const { value, consumed } = readDoubleQuoted(lines, i, line.indexOf('"', key.length + 1));
       fields[key] = { kind: "scalar", value, plain: false, line: lineNo };
@@ -166,9 +187,7 @@ function readDoubleQuoted(lines, index, start) {
     if (lineIndex >= lines.length) {
       throw new FrontmatterError(startNo, "unterminated double-quoted string");
     }
-    if (NON_PRINTABLE.test(lines[lineIndex])) {
-      throw new FrontmatterError(lineIndex + 2, "contains a control character YAML does not allow");
-    }
+    checkCharacters(lines[lineIndex], lineIndex + 2);
     col = 0;
   }
 }
@@ -211,7 +230,7 @@ function readSingleQuoted(raw, lineNo) {
 }
 
 function readPlain(raw, lineNo) {
-  const value = raw.replace(/[ \t]+$/, "");
+  const value = raw.replace(/ +$/, "");
   checkPlain(value, lineNo, "block");
   return value;
 }
@@ -219,13 +238,17 @@ function readPlain(raw, lineNo) {
 // Rejects plain text that YAML would not read as one plain string.
 function checkPlain(value, lineNo, context) {
   if (value === "") return;
+  if (value.includes("\t")) {
+    throw new FrontmatterError(lineNo, TAB_MESSAGE);
+  }
   if (
     /^[,[\]{}#&*!|>'"%@`]/.test(value) ||
-    /^[-?:](?:[ \t]|$)/.test(value) ||
-    /:(?:[ \t]|$)/.test(value) ||
-    /[ \t]#/.test(value) ||
-    value.includes("\t") ||
-    (context === "flow" && /[,[\]{}]/.test(value))
+    /^[-?:](?: |$)/.test(value) ||
+    /:(?: |$)/.test(value) ||
+    / #/.test(value) ||
+    // In a flow sequence, `?` and `:` start a mapping entry, and `?` anywhere
+    // makes PyYAML fail, so neither is read as part of a plain item.
+    (context === "flow" && (/[,[\]{}?]/.test(value) || value.startsWith(":")))
   ) {
     throw new FrontmatterError(
       lineNo,
@@ -240,7 +263,8 @@ function readFlowSequence(raw, lineNo) {
   const items = [];
   let pos = 1;
   const skipSpace = () => {
-    while (raw[pos] === " " || raw[pos] === "\t") pos++;
+    while (raw[pos] === " ") pos++;
+    if (raw[pos] === "\t") throw new FrontmatterError(lineNo, TAB_MESSAGE);
   };
   skipSpace();
   if (raw[pos] === "]") {
@@ -270,7 +294,7 @@ function readFlowSequence(raw, lineNo) {
     } else {
       let end = pos;
       while (end < raw.length && raw[end] !== "," && raw[end] !== "]") end++;
-      const text = raw.slice(pos, end).replace(/[ \t]+$/, "");
+      const text = raw.slice(pos, end).replace(/ +$/, "");
       checkPlain(text, lineNo, "flow");
       item = { value: text, plain: true };
       pos = end;
@@ -295,6 +319,9 @@ function readFlowSequence(raw, lineNo) {
 }
 
 function assertNothingAfter(rest, lineNo) {
+  if (rest.includes("\t")) {
+    throw new FrontmatterError(lineNo, TAB_MESSAGE);
+  }
   if (rest.trim() !== "") {
     throw new FrontmatterError(
       lineNo,

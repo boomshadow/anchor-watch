@@ -29,9 +29,13 @@ The image puts `anchor-watch` on `PATH`. It runs at the root of the repository i
 
 With `--ref`, the check reads the committed state and nothing else. A fix that is edited or staged but not committed does not count, a dirty working tree does not matter, and a branch other than the checked-out one can be checked. This is what lets a pre-push hook judge exactly the commit being pushed. The command must then run at the top level of the repository's work tree; run anywhere else, it exits 2. A ref that does not resolve to a commit exits 2.
 
+git refuses to read a repository that belongs to another user unless that repository is listed in git's `safe.directory` setting. Listing it is the repository owner's decision, so the command never sets it. When git refuses, the command exits 2 and says to run as the repository's owner, which in a container means passing that user, for example `docker run -u "$(id -u):$(id -g)"`.
+
 Without `--ref`, the working tree is read as it is on disk, and git is not needed.
 
-`docs/specs/` must exist where the command reads; if it does not, the command exits 2 and says to run it at the root of a repository that follows Anchored Development. `docs/decisions/` may be absent: it then has no ADRs, its index has no rows, and writing the index creates the directory.
+`docs/` and `docs/specs/` must exist where the command reads; if either does not, the command exits 2 and says to run it at the root of a repository that follows Anchored Development. `docs/decisions/` may be absent: it then has no ADRs, its index has no rows, and writing the index creates the directory.
+
+Symbolic links are never followed, in either mode. If `docs/`, `docs/specs/` or `docs/decisions/` is a symbolic link, or a file, the command exits 2 and says it must be a real directory; nothing is read or written through it.
 
 ## Documents
 
@@ -42,20 +46,21 @@ Each document must:
 - be a regular file, not a symbolic link;
 - be named `SPEC-NNN-slug.md` or `ADR-NNN-slug.md`, where `NNN` is three digits and the slug is letters, digits, underscores and hyphens;
 - use a number no other document in its directory uses;
-- be valid UTF-8;
+- be valid UTF-8, with no byte order mark;
 - open with frontmatter: a first line that is exactly `---`, closed by the next line that is exactly `---`. Lines may end in LF or CRLF.
 
-An ADR's body must also contain a Markdown heading (any level) for each of **Context**, **Decision** and **Consequences**.
+An ADR's body must also contain a Markdown heading (any level) for each of **Context**, **Decision** and **Consequences**. The heading's word must be whole: a heading such as `## Contexts`, where a letter, digit or underscore in any script follows, does not count.
 
 ## Frontmatter
 
 The frontmatter is read as the flat subset of YAML that SPEC-000's frontmatter uses, and anything outside that subset is rejected rather than guessed at. Accepted:
 
-- One `key: value` per line, at the top level. Keys start with a letter or underscore.
+- One `key: value` per line, at the top level, with spaces after the colon. A key is an ASCII letter or underscore followed by any number of ASCII letters, digits, underscores and hyphens.
 - Double-quoted strings. They may continue onto following lines; line breaks fold the way YAML folds them, so a single break becomes a space. `\"` and `\\` are the only escapes read.
 - Single-quoted strings on one line, with no escapes.
 - Plain (unquoted) strings.
 - Flow sequences on one line, such as `tags: [a, "b c", 'd']`, whose items are plain or quoted strings. A trailing comma is allowed.
+- Tabs inside a quoted string.
 - Blank lines, and lines that are entirely a comment.
 
 Rejected, with the file and line:
@@ -64,7 +69,9 @@ Rejected, with the file and line:
 - any other escape (such as `\t`), an escaped single quote (`''`), and a single-quoted string that continues onto the next line;
 - text after a closing quote or bracket, including a trailing comment;
 - block scalars (`|`, `>`), anchors, aliases, tags, flow mappings and nested sequences;
-- a plain string YAML would not read as one plain string: one that starts with an indicator character, contains `: ` or ` #`, ends with `:`, or contains a tab;
+- a plain string YAML would not read as one plain string: one that starts with an indicator character, contains `: ` or ` #`, or ends with `:`. In a flow sequence, a plain item also may not start with `:` or contain `?`, `,`, brackets or braces;
+- a tab anywhere outside a quoted string: as indentation, after a colon, before or after a value, inside a flow sequence or in a plain string. YAML does not accept tabs as indentation or separators, so spaces are required;
+- a carriage return that does not end a line, or a Unicode line or paragraph separator, since YAML reads each as a line break;
 - a key that appears twice;
 - a character YAML does not allow in a document.
 
@@ -106,7 +113,7 @@ A directory with no documents gets an index with the header, heading and table h
 
 ## Checking and Writing
 
-`--check` compares each index with the content the documents produce, as whole files: any difference, the first line included, makes the index stale, and a missing index is stale. It reports each index as up to date, stale or missing, and says to run `anchor-watch index` and commit the result.
+`--check` compares each index with the content the documents produce, byte for byte, as whole files: any difference, the first line included, makes the index stale, and a missing index is stale. An index is never decoded, so one that starts with a byte order mark, or is not valid UTF-8, is stale, and writing replaces it. It reports each index as up to date, stale or missing, and says to run `anchor-watch index` and commit the result.
 
 `anchor-watch index` writes an index only when its content changes, and reports each index as written or up to date, with its number of entries. An `INDEX.md` that is a symbolic link or a directory is neither read nor written through; the command exits 2.
 

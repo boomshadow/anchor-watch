@@ -2,10 +2,12 @@
 // own throwaway repository, never in the checkout the tests live in.
 
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { describe, test } from "node:test";
+import { explainOwnership } from "../src/git.mjs";
+import { collect, SETS } from "../src/index/generate.mjs";
 import { adr, CLI, commit, fixture, git, run, spec, tempDir, write } from "./helpers.mjs";
 
 const read = (repo, path) => readFileSync(join(repo, path), "utf-8");
@@ -52,7 +54,24 @@ describe("generating and checking", () => {
     );
   });
 
-  test("rows are ordered by number and whitespace collapses to single spaces", () => {
+  test("rows follow the documents' numbers, whatever order the directory lists them in", () => {
+    const doc = (title) => Buffer.from(`---\ntitle: "${title}"\ndescription: "d"\nstatus: accepted\ntags: [x]\n---\n`);
+    const files = { "SPEC-010-ten.md": doc("Ten"), "SPEC-002-two.md": doc("Two"), "SPEC-001-one.md": doc("One") };
+    const tree = {
+      label: "a test tree",
+      kind: (path) => (path === "docs/specs" ? "directory" : "absent"),
+      list: () => Object.keys(files).map((name) => ({ name, kind: "file" })),
+      read: (path) => files[path.slice("docs/specs/".length)] ?? null,
+    };
+    const { entries, errors } = collect(tree, SETS[0]);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(
+      entries.map((e) => e.title),
+      ["One", "Two", "Ten"],
+    );
+  });
+
+  test("whitespace in a cell collapses to single spaces", () => {
     const repo = fixture();
     write(repo, "docs/specs/SPEC-010-later.md", '---\ntitle: "Ten"\ndescription: "d"\nstatus: accepted\ntags: [x]\n---\n');
     write(
@@ -66,6 +85,28 @@ describe("generating and checking", () => {
       rows.map((row) => row.split(" | ")[1]),
       ["Two with gaps", "Ten"],
     );
+  });
+
+  test("an index is compared as bytes: a byte order mark makes it stale, and a rewrite removes it", () => {
+    const repo = fixture();
+    spec(repo, "SPEC-001-thing.md");
+    run(repo, "index");
+    const index = readFileSync(join(repo, "docs/specs/INDEX.md"));
+    writeFileSync(join(repo, "docs/specs/INDEX.md"), Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), index]));
+    assert.equal(run(repo, "index", "--check").code, 1);
+    assert.equal(run(repo, "index").code, 0);
+    assert.deepEqual(readFileSync(join(repo, "docs/specs/INDEX.md")), index);
+  });
+
+  test("an index that is not valid UTF-8 is stale, and a rewrite repairs it", () => {
+    const repo = fixture();
+    spec(repo, "SPEC-001-thing.md");
+    run(repo, "index");
+    const index = readFileSync(join(repo, "docs/specs/INDEX.md"));
+    writeFileSync(join(repo, "docs/specs/INDEX.md"), Buffer.from([0xff, 0xfe, 0x0a]));
+    assert.equal(run(repo, "index", "--check").code, 1);
+    assert.equal(run(repo, "index").code, 0);
+    assert.deepEqual(readFileSync(join(repo, "docs/specs/INDEX.md")), index);
   });
 
   test("a different header line makes an index stale, and a rewrite replaces it", () => {
@@ -299,10 +340,107 @@ describe("validation", () => {
   });
 });
 
+describe("directory layout", () => {
+  test("a symbolic link for docs/decisions is not followed: nothing is written and both modes exit 2", () => {
+    const repo = fixture();
+    spec(repo, "SPEC-001-thing.md");
+    const real = join(repo, "real-decisions");
+    mkdirSync(real);
+    writeFileSync(join(real, "INDEX.md"), "the real index\n");
+    rmSync(join(repo, "docs/decisions"), { recursive: true });
+    symlinkSync("../real-decisions", join(repo, "docs/decisions"));
+    for (const args of [["index"], ["index", "--check"]]) {
+      const result = run(repo, ...args);
+      assert.equal(result.code, 2, args.join(" "));
+      assert.match(result.stderr, /docs\/decisions is a symbolic link in the working tree; it must be a real directory/);
+    }
+    assert.equal(read(repo, "real-decisions/INDEX.md"), "the real index\n");
+  });
+
+  test("a symbolic link for docs/specs or docs is reported as one, not as missing", () => {
+    for (const linked of ["docs/specs", "docs"]) {
+      const repo = fixture();
+      spec(repo, "SPEC-001-thing.md");
+      renameSync(join(repo, linked), join(repo, "moved"));
+      symlinkSync(linked === "docs" ? "moved" : "../moved", join(repo, linked));
+      const result = run(repo, "index");
+      assert.equal(result.code, 2, linked);
+      assert.match(result.stderr, new RegExp(`${linked} is a symbolic link`));
+    }
+  });
+
+  test("docs/decisions as a file exits 2", () => {
+    const repo = fixture();
+    spec(repo, "SPEC-001-thing.md");
+    rmSync(join(repo, "docs/decisions"), { recursive: true });
+    writeFileSync(join(repo, "docs/decisions"), "not a directory\n");
+    const result = run(repo, "index");
+    assert.equal(result.code, 2);
+    assert.match(result.stderr, /docs\/decisions is not a directory/);
+  });
+
+  test("a symbolic link for docs/decisions in a commit exits 2", () => {
+    const repo = fixture();
+    spec(repo, "SPEC-001-thing.md");
+    run(repo, "index");
+    renameSync(join(repo, "docs/decisions"), join(repo, "real-decisions"));
+    symlinkSync("../real-decisions", join(repo, "docs/decisions"));
+    commit(repo, "link decisions");
+    const result = run(repo, "index", "--check", "--ref", "HEAD");
+    assert.equal(result.code, 2);
+    assert.match(result.stderr, /docs\/decisions is a symbolic link in commit [0-9a-f]{12}/);
+  });
+
+  test("a document that starts with a byte order mark is rejected", () => {
+    const repo = fixture();
+    write(repo, "docs/specs/SPEC-001-t.md", Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('---\ntitle: "T"\ndescription: "d"\nstatus: accepted\ntags: [x]\n---\n')]));
+    const result = run(repo, "index");
+    assert.equal(result.code, 2);
+    assert.match(result.stderr, /SPEC-001-t\.md starts with a byte order mark/);
+  });
+
+  test("an ADR heading must be the whole word, in any script", () => {
+    const repo = fixture();
+    spec(repo, "SPEC-001-thing.md");
+    adr(repo, "ADR-001-choice.md", `## Context${String.fromCharCode(0xeb)}\n## Decision\n## Consequences\n`);
+    const result = run(repo, "index");
+    assert.equal(result.code, 2);
+    assert.match(result.stderr, /missing required section: Context/);
+  });
+});
+
+describe("a repository owned by another user", () => {
+  test("git's refusal is explained, not bypassed", () => {
+    assert.match(
+      explainOwnership("fatal: detected dubious ownership in repository at '/repo'\n"),
+      /belongs to another user.*-u "\$\(id -u\):\$\(id -g\)"/,
+    );
+    assert.equal(explainOwnership("fatal: not a git repository"), null);
+  });
+
+  // Changing a file's owner needs root, which the image's test stage has.
+  const root = process.getuid?.() === 0;
+  test("--check --ref exits 2 with the explanation", { skip: !root && "needs root to change ownership" }, () => {
+    const repo = fixture();
+    spec(repo, "SPEC-001-thing.md");
+    run(repo, "index");
+    commit(repo, "fresh");
+    const chown = spawnSync("chown", ["-R", "4321:4321", repo]);
+    assert.equal(chown.status, 0);
+    const result = run(repo, "index", "--check", "--ref", "HEAD");
+    assert.equal(result.code, 2);
+    assert.match(result.stderr, /belongs to another user/);
+  });
+});
+
 describe("usage", () => {
   test("help", () => {
-    assert.equal(run(tempDir(), "--help").code, 0);
-    assert.equal(run(tempDir(), "index", "--help").code, 0);
+    const top = run(tempDir(), "--help");
+    assert.equal(top.code, 0);
+    for (const word of ["index", "--check", "--ref", "--version", "--help"]) assert.match(top.stdout, new RegExp(word));
+    const index = run(tempDir(), "index", "--help");
+    assert.equal(index.code, 0);
+    for (const word of ["--check", "--ref", "Exit codes"]) assert.match(index.stdout, new RegExp(word));
   });
 
   test("bad usage exits 2", () => {
@@ -405,6 +543,12 @@ describe("--check --ref reads a commit, not the working tree", () => {
     run(repo, "index");
     symlinkSync("SPEC-001-thing.md", join(repo, "docs/specs/SPEC-002-link.md"));
     commit(repo, "link");
+    // The working tree holds a valid regular file in the link's place, so only
+    // a check that reads the commit sees the link.
+    rmSync(join(repo, "docs/specs/SPEC-002-link.md"));
+    write(repo, "docs/specs/SPEC-002-link.md", '---\ntitle: "T"\ndescription: "d"\nstatus: accepted\ntags: [x]\n---\n');
+    run(repo, "index");
+    assert.equal(run(repo, "index", "--check").code, 0);
     const result = run(repo, "index", "--check", "--ref", "HEAD");
     assert.equal(result.code, 2);
     assert.match(result.stderr, /SPEC-002-link\.md: is a symbolic link/);

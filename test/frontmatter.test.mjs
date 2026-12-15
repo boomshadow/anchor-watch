@@ -64,7 +64,7 @@ describe("flow sequences", () => {
     assert.deepEqual(items("k: [ ]"), []);
   });
   test("rejects nested collections, empty items and unclosed lists", () => {
-    for (const bad of ["k: [a, [b]]", "k: [a, {b: c}]", "k: [a,, b]", "k: [,]", "k: [a, b", "k: [a] x", "k: [a # c]", "k: [a: b]"]) {
+    for (const bad of ["k: [a, [b]]", "k: [a, {b: c}]", "k: [a,, b]", "k: [,]", "k: [a, b", "k: [a] x", "k: [a # c]", "k: [a: b]", "k: [?foo]", "k: [:foo]", "k: [a?b]", "k: [a, ? b]"]) {
       assert.throws(() => parse(bad), FrontmatterError, bad);
     }
   });
@@ -97,6 +97,47 @@ describe("rejections carry the line", () => {
       assert.throws(() => parse(text), (error) => error instanceof FrontmatterError && error.line === line);
     });
   }
+});
+
+describe("tabs and line breaks", () => {
+  const tab = "\t";
+  test("a tab inside a quoted string is kept", () => {
+    assert.equal(value(`k: "a${tab}b"`), `a${tab}b`);
+    assert.equal(value(`k: 'a${tab}b'`), `a${tab}b`);
+    assert.deepEqual(parse(`k: ["a${tab}b"]`).k.items.map((item) => item.value), [`a${tab}b`]);
+    assert.equal(value(`k: "one\n${tab}two"`), "one two");
+  });
+  const rejected = [
+    `k:${tab}T`,
+    `k:${tab}"T"`,
+    `k: ${tab}"T"`,
+    `k: ${tab}[a]`,
+    `k: T${tab}`,
+    `k: "T"${tab}`,
+    `k: 'T'${tab}`,
+    `k: [a]${tab}`,
+    `k: [a,${tab}b]`,
+    `k: [a${tab}]`,
+    `k: ["a"${tab}]`,
+    `k: [${tab}a]`,
+    `${tab}# comment`,
+    `${tab}`,
+    `k:${tab}`,
+  ];
+  for (const text of rejected) {
+    test(`rejects ${JSON.stringify(text)} with the tab message`, () => {
+      assert.throws(() => parse(text), (error) => error instanceof FrontmatterError && /a tab outside a quoted string/.test(error.message));
+    });
+  }
+  test("a carriage return or a Unicode line separator is named as such", () => {
+    for (const text of ["k: a\rb", `k: "a${String.fromCharCode(0x2028)}b"`, `k: a${String.fromCharCode(0x2029)}`, 'k: "a\n b\rc"']) {
+      assert.throws(
+        () => parse(text),
+        (error) => error instanceof FrontmatterError && /carriage return or a Unicode line or paragraph separator/.test(error.message),
+        JSON.stringify(text),
+      );
+    }
+  });
 });
 
 describe("isNonString", () => {

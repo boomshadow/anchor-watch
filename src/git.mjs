@@ -22,9 +22,26 @@ export function git(cwd, args, { allowFailure = false } = {}) {
     throw new GitError(`cannot run git: ${result.error.message}`);
   }
   if (result.status !== 0) {
+    const stderr = result.stderr.toString("utf-8");
+    const ownership = explainOwnership(stderr);
+    if (ownership !== null) throw new GitError(ownership);
     if (allowFailure) return null;
-    const message = result.stderr.toString("utf-8").trim() || `exit ${result.status}`;
-    throw new GitError(`git ${args[0]} failed: ${message}`);
+    throw new GitError(`git ${args[0]} failed: ${stderr.trim() || `exit ${result.status}`}`);
   }
   return result.stdout;
+}
+
+/**
+ * git refuses to read a repository owned by another user unless it is listed
+ * in safe.directory. Listing it is the repository owner's call, never this
+ * tool's, so the refusal is explained instead of bypassed. Returns the
+ * explanation for git's message, or null for any other failure.
+ */
+export function explainOwnership(stderr) {
+  if (!stderr.includes("detected dubious ownership")) return null;
+  return (
+    "git refuses to read this repository because it belongs to another user. " +
+    "Run anchor-watch as the repository's owner; in a container, pass that user, " +
+    'for example: docker run -u "$(id -u):$(id -g)" ...'
+  );
 }

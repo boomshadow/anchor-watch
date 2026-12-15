@@ -204,8 +204,10 @@ Or enable it for everyone who works in a repository, in its committed `.claude/s
 }
 ```
 
-Claude Code applies those settings once a developer trusts the folder, and each developer installs the
-plugin once with `claude plugin install anchored-development@anchor-watch --scope project`. The
+The marketplace installs the plugin from the release it names, so it serves only released plugin
+content whichever ref it was added at; the pin chooses which release. Claude Code applies those settings
+once a developer trusts the folder, and each developer installs the plugin once with
+`claude plugin install anchored-development@anchor-watch --scope project`. The
 [Renovate preset](#renovate) moves the `ref` to each new release. Keep a repository's own writing
 conventions in its `AGENTS.md`, which the skills read.
 [SPEC-003](docs/specs/SPEC-003-integrations.md) specifies the plugin and

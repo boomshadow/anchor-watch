@@ -75,14 +75,18 @@ it only by copying a newer release from anchored-development.
   directory; `bin/anchor-watch-local` is a link to it, so edit the file in `plugin/bin/`
 - `plugin/` — the Claude Code plugin `anchored-development` (ADR-009): its manifest
   `plugin/.claude-plugin/plugin.json` and the `spec`, `adr` and `drift-check` skills in
-  `plugin/skills/`, which run the plugin's own plug. Keep it free of `package.json`, or
-  Claude Code runs a dependency install into every user's plugin cache
+  `plugin/skills/`, which run the plugin's own plug. Keep it free of a `package.json` with
+  a lockfile: with both, Claude Code runs a dependency install into every user's plugin
+  cache
 - `.claude-plugin/marketplace.json` — the marketplace `anchor-watch`, which lists the plugin
+  with a `git-subdir` source pinned to the release tag (`ref`), so a marketplace added at
+  any ref serves released plugin content only
 - `templates/` — the GitLab CI/CD components `drift-check` and `index-check` (SPEC-003),
   published to the CI/CD Catalog by each release and also usable as remote includes
 - `scripts/version.sh` — rewrites and checks the version literal every plug carries
   (SPEC-003, ADR-006); it is the one place a plug is registered, in its `PLUGS` list, or
-  in `VERSIONS` for a version with no image around it (the plugin manifest)
+  in `VERSIONS` for a version with no image around it (the plugin manifest and the
+  marketplace entry's `ref`)
 - `default.json` — the Renovate preset consumers extend to update remote includes of the
   components and a pinned plugin marketplace; this repository's own Renovate config is
   `renovate.json`
@@ -138,8 +142,8 @@ it only by copying a newer release from anchored-development.
   no `workflow:` or global keywords, and never a credential as an input.
 - **Versions are literals, written by the script.** Every plug names the image as
   `docker.io/boomshadow/anchor-watch:<version>` on the line that uses it; prose writes
-  `<version>`. The plugin's manifest carries the version alone, as its `"version"`, and
-  `scripts/version.sh` keeps it with the rest. Between releases the plugs name the last
+  `<version>`. The plugin's manifest (`"version"`) and the marketplace's plugin entry
+  (`"ref"`) carry the version alone, and `scripts/version.sh` keeps them with the rest. Between releases the plugs name the last
   release. Don't edit a literal by hand: run `scripts/version.sh set <version>` in the
   release pull request, alongside the new `release-notes/<version>.md`. `lint:versions` fails a branch where the plugs
   disagree, their version has no release notes, or another tracked file carries a

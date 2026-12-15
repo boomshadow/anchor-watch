@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "anchor-watch's Renovate preset (SPEC-003): proposes only released versions of the components, updates components included by URL, an image input pinned to a mirror, and the plugin marketplace a repository pins in .claude/settings.json, and groups them into one update. Extend it with github>boomshadow/anchor-watch#<version>.",
+  "description": "anchor-watch's Renovate preset (SPEC-003): proposes only released versions of the components, updates components included by URL, an image input pinned to a mirror, and the plugin marketplace a repository pins in .claude/settings.json (a github source with repo and ref next to each other), and groups them into one update. Extend it with github>boomshadow/anchor-watch#<version>.",
   "customManagers": [
     {
       "customType": "regex",

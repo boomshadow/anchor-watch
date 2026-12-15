@@ -15,8 +15,10 @@
 #
 # A plug whose version stands alone, with no image reference around it, is
 # listed in VERSIONS the same way. The Claude Code plugin's manifest is one: its
-# `version` is the version Claude Code installs and caches, and it moves with the
-# image. Its before and after patterns must not contain groups.
+# `version` is the version Claude Code installs and caches. The marketplace's
+# entry for the plugin is another: its `ref` pins the plugin to the release tag,
+# so the tag names itself. Their before and after patterns must not contain
+# groups.
 #
 # No other tracked file may carry a literal: prose uses `<version>`, so a
 # release changes only the plugs. Release notes record past versions and test
@@ -35,7 +37,8 @@ PLUGS='templates/drift-check.yml|^      default: |$
 templates/index-check.yml|^      default: |$
 plugin/bin/anchor-watch-local|^IMAGE="\$\{ANCHOR_WATCH_IMAGE:-|\}"$'
 
-VERSIONS='plugin/.claude-plugin/plugin.json|^  "version": "|",?$'
+VERSIONS='plugin/.claude-plugin/plugin.json|^  "version": "|",?$
+.claude-plugin/marketplace.json|^        "ref": "|",?$'
 
 IMAGE='docker\.io/boomshadow/anchor-watch'
 # Semantic versions as Docker tags allow them: no `+build` metadata, since a

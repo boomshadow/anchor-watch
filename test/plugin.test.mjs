@@ -22,6 +22,20 @@ const SPEC_FIELDS = new Set(["name", "description", "license", "compatibility", 
 const json = (path) => JSON.parse(readFileSync(path, "utf-8"));
 const skillNames = () => readdirSync(SKILLS).filter((name) => statSync(join(SKILLS, name)).isDirectory()).sort();
 
+/**
+ * Whether a Bash permission rule's command pattern matches a command, per
+ * Claude Code's rule syntax: a trailing ` *` matches any arguments, or none;
+ * otherwise the match is exact.
+ */
+function ruleMatches(rule, command) {
+  const pattern = rule.match(/^Bash\((.*)\)$/s)[1];
+  if (pattern.endsWith(" *")) {
+    const prefix = pattern.slice(0, -2);
+    return command === prefix || command.startsWith(`${prefix} `);
+  }
+  return command === pattern;
+}
+
 /** The frontmatter of a SKILL.md as a map of key to its unquoted value. */
 function frontmatter(path) {
   const lines = readFileSync(path, "utf-8").split("\n");
@@ -39,15 +53,22 @@ function frontmatter(path) {
   return { fields, body: lines.slice(end + 1).join("\n") };
 }
 
-test("the marketplace lists the plugin from its own directory", () => {
+test("the marketplace fetches the plugin from this repository's plugin/ at the release tag", () => {
   const market = json(join(ROOT, ".claude-plugin", "marketplace.json"));
+  const manifest = json(join(PLUGIN, ".claude-plugin", "plugin.json"));
   assert.equal(market.name, "anchor-watch");
   assert.ok(market.owner?.name);
   assert.equal(market.plugins.length, 1);
   const [entry] = market.plugins;
   assert.equal(entry.name, "anchored-development");
-  assert.equal(entry.source, "./plugin");
-  // plugin.json is the one place the version lives.
+  // Pinned, so a marketplace added at any ref installs released content only.
+  assert.deepEqual(entry.source, {
+    source: "git-subdir",
+    url: "https://github.com/boomshadow/anchor-watch.git",
+    path: "plugin",
+    ref: manifest.version,
+  });
+  // plugin.json is the one place the plugin's own version lives.
   assert.equal(entry.version, undefined);
 });
 
@@ -81,15 +102,23 @@ for (const name of ["adr", "drift-check", "spec"]) {
     assert.ok(description && description.length <= 1024, `${name}: description must be 1 to 1024 characters`);
   });
 
-  test(`skill ${name}: every command it runs through the plug is pre-approved`, () => {
+  test(`skill ${name}: every command it runs through the plug matches a rule, and nothing wider does`, () => {
     const { fields, body } = frontmatter(join(SKILLS, name, "SKILL.md"));
     const allowed = fields.get("allowed-tools").split(/,\s*/);
     for (const rule of allowed) assert.ok(rule.startsWith(`Bash(${PLUG_REF} `), `${name}: ${rule}`);
-    const commands = [...body.matchAll(new RegExp(`${PLUG_REF.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} ([a-z]+)`, "g"))].map((m) => m[1]);
+    // Every plug command the body shows, as written, up to the end of its line or code span.
+    const commands = body
+      .split("\n")
+      .flatMap((line) => [...line.matchAll(/("\$\{CLAUDE_PLUGIN_ROOT\}\/bin\/anchor-watch-local"[^`\n]*)/g)].map((m) => m[1].trim()));
     assert.ok(commands.length > 0, `${name} runs nothing through the plug`);
-    for (const sub of new Set(commands)) {
-      assert.ok(allowed.some((rule) => rule.startsWith(`Bash(${PLUG_REF} ${sub}`)), `${name}: ${sub} is not pre-approved`);
+    for (const command of commands) {
+      assert.ok(allowed.some((rule) => ruleMatches(rule, command)), `${name}: ${command} is not pre-approved`);
     }
+    // A longer command name is not approved, nor an unrelated command.
+    for (const sub of ["indexer", "driftwood"]) {
+      assert.ok(!allowed.some((rule) => ruleMatches(rule, `${PLUG_REF} ${sub}`)), `${name}: ${sub} matches a rule`);
+    }
+    assert.ok(!allowed.some((rule) => ruleMatches(rule, "rm -rf ~")));
   });
 }
 

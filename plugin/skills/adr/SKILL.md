@@ -2,7 +2,7 @@
 name: adr
 description: 'Executable tooling for Anchored Development Architecture Decision Records: validate frontmatter and body, regenerate docs/decisions/INDEX.md and docs/specs/INDEX.md, and guide the ADR lifecycle (create, update, delete). Use after any ADR creation, edit, rename, or deletion. Writing rules and philosophy live in the repository''s docs/specs/SPEC-000-anchored-development.md ("Writing ADRs" section).'
 compatibility: Needs Docker. Regenerates indexes with the anchor-watch image through the plugin's anchor-watch-local.
-allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/bin/anchor-watch-local" index *), Bash("${CLAUDE_PLUGIN_ROOT}/bin/anchor-watch-local" index)
+allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/bin/anchor-watch-local" index *)
 ---
 
 # ADR Skill

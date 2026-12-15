@@ -15,7 +15,8 @@ const SCRIPT = join(ROOT, "scripts", "version.sh");
 const TEMPLATES = ["templates/drift-check.yml", "templates/index-check.yml"];
 const LOCAL = "plugin/bin/anchor-watch-local";
 const MANIFEST = "plugin/.claude-plugin/plugin.json";
-const PLUGS = [...TEMPLATES, LOCAL, MANIFEST];
+const MARKET = ".claude-plugin/marketplace.json";
+const PLUGS = [...TEMPLATES, LOCAL, MANIFEST, MARKET];
 
 // Built, not written out, so this file carries no literal of its own.
 const IMAGE = ["docker.io", "boomshadow", "anchor-watch"].join("/");
@@ -28,6 +29,9 @@ const inUse = {
   "templates/index-check.yml": (v) => `spec:\n  inputs:\n    image:\n      default: ${ref(v)}\n`,
   [LOCAL]: (v) => `#!/usr/bin/env bash\nIMAGE="\${ANCHOR_WATCH_IMAGE:-${ref(v)}}"\n`,
   [MANIFEST]: (v) => `{\n  "name": "anchored-development",\n  "version": "${v}",\n  "description": "Skills."\n}\n`,
+  [MARKET]: (v) =>
+    `{\n  "name": "anchor-watch",\n  "plugins": [\n    {\n      "name": "anchored-development",\n      "source": {\n` +
+    `        "source": "git-subdir",\n        "path": "plugin",\n        "ref": "${v}"\n      }\n    }\n  ]\n}\n`,
 };
 
 /** Runs version.sh with `args` at `root` under POSIX sh. */
@@ -96,6 +100,12 @@ test("check fails when the plugin manifest names another version", () => {
   const result = version(plugs(["5.0.0", "5.0.0", "5.0.0", "4.3.0"]), "check");
   assert.equal(result.code, 1);
   assert.match(result.stderr, /plugin\/\.claude-plugin\/plugin\.json names 4\.3\.0, but another plug names 5\.0\.0/);
+});
+
+test("check fails when the marketplace pins the plugin to another release", () => {
+  const result = version(plugs(["5.0.0", "5.0.0", "5.0.0", "5.0.0", "4.3.0"]), "check");
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /\.claude-plugin\/marketplace\.json names 4\.3\.0, but another plug names 5\.0\.0/);
 });
 
 test("check fails when the plugin manifest states no version", () => {

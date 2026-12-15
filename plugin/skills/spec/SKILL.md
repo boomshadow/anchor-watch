@@ -2,7 +2,7 @@
 name: spec
 description: 'Executable tooling for Anchored Development specifications: validate frontmatter, regenerate docs/specs/INDEX.md and docs/decisions/INDEX.md, and guide the spec lifecycle (create, update, delete). Use after any spec creation, edit, rename, or deletion. Writing rules and philosophy live in the repository''s docs/specs/SPEC-000-anchored-development.md ("Writing Specs" section).'
 compatibility: Needs Docker. Regenerates indexes with the anchor-watch image through the plugin's anchor-watch-local.
-allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/bin/anchor-watch-local" index *), Bash("${CLAUDE_PLUGIN_ROOT}/bin/anchor-watch-local" index)
+allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/bin/anchor-watch-local" index *)
 ---
 
 # Spec Skill

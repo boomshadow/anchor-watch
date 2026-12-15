@@ -2,7 +2,7 @@
 name: drift-check
 description: 'Check a change for drift between the code and its Anchored Development artifacts (specs, ADRs, tests, navigation aids) exactly as CI''s anchor-watch job does, and, when asked, reconcile the findings that are safe to fix. Use before pushing a branch, when asked to "run the drift detector" or "check for drift", or when an anchor-watch CI job reports DRIFT findings.'
 compatibility: Needs Docker and Claude Code at least as new as the anchor-watch image's. Runs the drift check through the plugin's anchor-watch-local.
-allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/bin/anchor-watch-local" drift *), Bash("${CLAUDE_PLUGIN_ROOT}/bin/anchor-watch-local" drift), Bash("${CLAUDE_PLUGIN_ROOT}/bin/anchor-watch-local" index *), Bash("${CLAUDE_PLUGIN_ROOT}/bin/anchor-watch-local" index)
+allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/bin/anchor-watch-local" drift *), Bash("${CLAUDE_PLUGIN_ROOT}/bin/anchor-watch-local" index *)
 ---
 
 # Drift Check

@@ -112,7 +112,9 @@ The components use only `spec: inputs`, never component context (`$[[ component.
 
 ## The Claude Code Plugin
 
-The repository is a Claude Code plugin marketplace named `anchor-watch` (`.claude-plugin/marketplace.json` at its root). It lists one plugin, `anchored-development`, in `plugin/`. Claude Code copies only a plugin's own directory into its plugin cache, so everything the plugin runs is inside `plugin/`, including the local plug, `plugin/bin/anchor-watch-local`; `bin/anchor-watch-local` at the repository root is a link to it (ADR-009).
+The repository is a Claude Code plugin marketplace named `anchor-watch` (`.claude-plugin/marketplace.json` at its root). It lists one plugin, `anchored-development`, whose files are `plugin/`. Claude Code copies only a plugin's own directory into its plugin cache, so everything the plugin runs is inside `plugin/`, including the local plug, `plugin/bin/anchor-watch-local`; `bin/anchor-watch-local` at the repository root is a link to it (ADR-009).
+
+The marketplace's entry fetches the plugin with a `git-subdir` source: this repository's `plugin/` directory at the release tag (`ref`), which every release sets to its own version. So the plugin a user installs is always a released one, whichever ref they added the marketplace at, including none: a marketplace added from the default branch lists unreleased skills but installs the plugin of the release named in that entry.
 
 ### Skills
 
@@ -124,7 +126,7 @@ The plugin's skills are written in the Agent Skills format: their frontmatter us
 | `adr` | The same for ADRs |
 | `drift-check` | Runs `anchor-watch drift` exactly as CI does, after a commit and with no prompt, reports what it finds, and, when asked, reconciles the findings that are safe to fix, stopping at those that are not |
 
-Each skill runs anchor-watch through the plugin's own plug, as `"${CLAUDE_PLUGIN_ROOT}/bin/anchor-watch-local" <command>`. Claude Code substitutes the plugin's installed path, so the plug that runs is the one released with the plugin, whatever else is on the user's `PATH`. Each skill's `allowed-tools` pre-approves exactly the plug commands it runs: `index` for `spec` and `adr`, and `drift` and `index` for `drift-check`. While the plugin is enabled, `plugin/bin/` is also on the `PATH` of Claude Code's shell, after the user's own entries.
+Each skill runs anchor-watch through the plugin's own plug, as `"${CLAUDE_PLUGIN_ROOT}/bin/anchor-watch-local" <command>`. Claude Code substitutes the plugin's installed path, so the plug that runs is the one released with the plugin, whatever else is on the user's `PATH`. Each skill's `allowed-tools` pre-approves exactly the plug commands it runs, one rule per command with a trailing ` *`, which also matches the command with no arguments: `index` for `spec` and `adr`, and `drift` and `index` for `drift-check`. The skills tell Claude to run the command on its own, since a command with anything chained onto it is not pre-approved. A plugin installed under a path that contains spaces or quotes may not match its rules, and the user is then asked before the command runs. While the plugin is enabled, `plugin/bin/` is also on the `PATH` of Claude Code's shell, after the user's own entries.
 
 The skills hold the framework's writing conventions. A repository's own conventions live in its `AGENTS.md` (or `CLAUDE.md`), which the skills read and which win where the two differ. The plugin carries no `package.json`, so installing it runs no dependency install.
 
@@ -154,6 +156,8 @@ Claude Code honours a repository's marketplace and plugin settings only after th
 
 The plugin's `version` in `plugin/.claude-plugin/plugin.json` is the release version. Claude Code keeps an installed copy until that version changes, so a marketplace pinned to a release stays on that release's plugin, and moving the pin to a newer release brings the newer plugin with `claude plugin update`.
 
+Claude Code registers one marketplace per name for a user. Repositories that pin `anchor-watch` to different releases share that registration, so which release a session's plugin comes from follows the pin Claude Code registered last. Keeping repositories on the same release, which the Renovate preset does as it moves each pin, avoids that.
+
 ## The Renovate Preset
 
 `default.json` is a Renovate preset for repositories that use the components or the plugin. A repository extends it as `github>boomshadow/anchor-watch#<version>`, and Renovate's preset manager proposes newer versions of that reference from this repository's tags. In `.gitlab-ci*.yml` files, YAML files under `.gitlab/`, and `.claude/settings.json`, it:
@@ -161,7 +165,7 @@ The plugin's `version` in `plugin/.claude-plugin/plugin.json` is the release ver
 - **Offers only released component versions.** Renovate's `gitlabci` manager reads `include: component:` versions from git tags, and a tag exists before its release does: one whose preflight or scans failed stays a tag, with no image. The preset reads this project's component versions from its GitLab releases instead, which exist only once the image is published (ADR-006).
 - **Updates remote includes.** A custom manager finds `https://raw.githubusercontent.com/boomshadow/anchor-watch/<version>/templates/` and proposes newer versions from this repository's GitHub releases, which are copies of the GitLab releases.
 - **Updates the `image` input.** A custom manager finds an `image:` value inside an include's `inputs:` that names `boomshadow/anchor-watch:<version>` under any registry or proxy prefix, and proposes the same versions. A job's own `image:` is left to Renovate's `gitlabci` manager.
-- **Updates a pinned plugin marketplace.** In a repository's `.claude/settings.json`, a custom manager finds the `ref` of the `github` source for `boomshadow/anchor-watch` and proposes newer versions from this repository's GitHub releases.
+- **Updates a pinned plugin marketplace.** In a repository's `.claude/settings.json`, a custom manager finds the `ref` of a `github` source for `boomshadow/anchor-watch` and proposes newer versions from this repository's GitHub releases. It reads `repo` and `ref` written next to each other, in either order, as the example under "Enabling It" writes them; a `git` source by URL, or other fields between the two, is not updated.
 - **Groups them**, so a component, its URL, its image input and the plugin marketplace move in one update.
 
 Renovate looks GitHub releases and `github>` presets up on github.com wherever it runs, so a Renovate instance outside GitHub needs a github.com token for both, or it is rate-limited.
@@ -180,7 +184,7 @@ A semantic version here has no build metadata (`+…`), which a Docker tag canno
 
 Each plug is listed with the line that uses its literal: a template's `image` default, the local plug's image assignment. That line must carry the version exactly once, and any other literal in the plug, such as one in a comment, must agree with it.
 
-The Claude Code plugin's manifest carries the version on its own, as its `"version"`, with no image around it. It is listed the same way, its version must appear exactly once, and it must agree with the plugs. `set` rewrites it with them. A tracked link to a plug, such as `bin/anchor-watch-local`, is checked through the plug it points at.
+Two plugs carry the version on its own, with no image around it: the Claude Code plugin's manifest, as its `"version"`, and the marketplace's entry for the plugin, as the `"ref"` it fetches the plugin at. They are listed the same way, each states its version exactly once, and both must agree with the other plugs; `set` rewrites them too. A release's tag therefore names itself in the marketplace it ships. A tracked link to a plug, such as `bin/anchor-watch-local`, is checked through the plug it points at.
 
 No other tracked file may carry a literal, so prose names a version as `<version>` and a release changes only the plugs. `release-notes/` records past versions and `test/` builds its own, so neither is scanned.
 
@@ -202,4 +206,4 @@ The branch's own templates are tested in a child pipeline, `ci/component-test.ym
 - SPEC-001 — `anchor-watch index`, which `index-check` runs
 - SPEC-002 — `anchor-watch drift`, which `drift-check` runs, and the local plug
 - ADR-009 — the Claude Code plugin: why a plugin, its layout, and how it reaches the local plug
-- Tests live in `test/version.test.mjs`: `scripts/version.sh` (check, check --tag, set, usage, the line in use, tracked files only, release notes), and the shipped plugs: one version across them, and each template's shape (inputs, a single job, no component context or input functions, no credential input) and rules (never scheduled; once per change, with an open merge request in its merge request pipeline). `test/plugin.test.mjs` covers the plugin as it ships: the marketplace and manifest, each skill's frontmatter (Agent Skills fields only, a matching name), that every plug command a skill runs is pre-approved, that the plugin carries no package manifest, and the preset's rule for a pinned marketplace. The `component-test` job's child pipeline runs the branch's `index-check` against this repository.
+- Tests live in `test/version.test.mjs`: `scripts/version.sh` (check, check --tag, set, usage, the line in use, tracked files only, release notes), and the shipped plugs: one version across them, and each template's shape (inputs, a single job, no component context or input functions, no credential input) and rules (never scheduled; once per change, with an open merge request in its merge request pipeline). `test/plugin.test.mjs` covers the plugin as it ships: the marketplace entry's pinned source and the manifest, each skill's frontmatter (Agent Skills fields only, a matching name), that every plug command a skill runs matches one of its rules and a longer command name does not, that the plugin carries no package manifest, and the preset's rule for a pinned marketplace. The `component-test` job's child pipeline runs the branch's `index-check` against this repository.

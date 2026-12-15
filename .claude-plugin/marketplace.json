@@ -8,7 +8,12 @@
   "plugins": [
     {
       "name": "anchored-development",
-      "source": "./plugin",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/boomshadow/anchor-watch.git",
+        "path": "plugin",
+        "ref": "5.0.0"
+      },
       "description": "Skills to write and index specs and ADRs, and to check a change for drift the way CI does, through the anchor-watch image.",
       "category": "development"
     }

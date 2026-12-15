@@ -62,7 +62,7 @@
       ]
     },
     {
-      "description": "One update for anchor-watch: its components, their URLs and their image input move together",
+      "description": "One update for anchor-watch: everything that pins it moves together",
       "matchPackageNames": [
         "boomshadow-dev/anchor-watch",
         "boomshadow/anchor-watch"

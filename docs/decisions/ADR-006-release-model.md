@@ -37,7 +37,7 @@ The security scans of a release run against the image the release would publish.
 
 **Releases and the Catalog.** Once the image is on Docker Hub, the pipeline creates the GitLab release with the CI `release:` keyword, which is also what publishes the components to the CI/CD Catalog under that version. The GitHub release is a copy of the GitLab one. Both releases are announcements made after the image exists and has passed its scans.
 
-The release job uses `release-cli`, which the `release:` keyword still supports. Moving it to `glab`, which GitLab recommends, is a change to make on its own, outside a release.
+The release job runs in the GitLab CLI's own image, `gitlab/glab`, pinned by version and digest. The `release:` keyword creates the release with `glab` when the job's image has version 1.58.0 or later, and falls back to the deprecated `release-cli` otherwise; the job's image carries no `release-cli`, so the release is always made by `glab`.
 
 ### Rejected: digest pins written into the plugs at release time
 

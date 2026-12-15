@@ -61,7 +61,7 @@ FROM alpine:3.24@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c03
 # repository as it moves, so pinning here breaks the build on a schedule nobody
 # controls. hadolint DL3018 is ignored in CI for this reason.
 #
-# What keeps the layer honest is that a release never reuses it. `docker:push`
+# What keeps the layer honest is that a release never reuses it. `docker:candidate`
 # passes `--no-cache-filter runtime`, so this stage rebuilds against the current
 # Alpine repository on every tag -- which is also why the stage carries a name.
 # The digest-pinned base above is not enough on its own: Alpine fixes packages in

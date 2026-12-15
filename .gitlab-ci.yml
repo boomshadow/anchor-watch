@@ -7,9 +7,16 @@
 # mirror has no merge requests -- pull requests live on GitHub -- so validation runs
 # in branch pipelines, and their result is posted back to the GitHub commit.
 #
-# Release model: this image publishes ONLY from a git tag. A tag pipeline pushes an
-# immutable semver tag (e.g. `4.2.0`) plus `:latest` to Docker Hub
-# (docker.io/boomshadow/anchor-watch); nothing else ever pushes.
+# Release model: this image publishes ONLY from a git tag, and only once it has
+# passed its scans. A tag pipeline builds the release image once and pushes it to
+# this project's own GitLab registry as a candidate
+# (registry.gitlab.com/boomshadow-dev/anchor-watch/candidate:<tag>). The security
+# stage scans that candidate by digest, and only when every security job passes is
+# it copied -- unchanged, same digest -- to Docker Hub
+# (docker.io/boomshadow/anchor-watch) as an immutable semver tag (e.g. `4.2.0`)
+# plus `:latest`. Docker Hub therefore only ever holds images that passed their
+# scans, and nothing else ever pushes there. A tag whose scans fail publishes
+# nothing; its version is skipped and the fix ships as the next one.
 #
 # Consumers pin `image:<version>@sha256:<digest>`. Release tags are immutable on
 # Docker Hub (a repository setting, managed in the opentofu repo), so once a version
@@ -38,6 +45,7 @@ stages:
   - lint
   - build
   - security
+  - publish
   - release
 
 ############################
@@ -140,8 +148,8 @@ lint:base-lockstep:
 # manifest digest even when the image contents are byte-identical, making builds
 # non-reproducible in a way that is invisible until it breaks a downstream pin.
 #
-# The registry cache lives in this project's GitLab registry, so every job logs in
-# there with its own job token.
+# The registry cache and the release candidate live in this project's GitLab
+# registry, so every job logs in there with its own job token.
 .docker:base:
   stage: build
   image: docker:29.10.0-cli@sha256:34507eb5069d8be82c95dd3b6987d4250fd5fee49b82e2509b7d7a7030740d6d
@@ -179,7 +187,13 @@ docker:build:
       --output type=cacheonly
       -f Dockerfile .
 
-# Publish a release to Docker Hub. Tag pipelines only.
+# Build the release image and push it to this project's GitLab registry as the
+# release candidate. Tag pipelines only.
+#
+# The candidate is not a published image: consumers pull from Docker Hub. It exists
+# so the security stage can scan the exact bytes a release would publish before
+# anything reaches Docker Hub. docker:publish then copies it there by digest, so the
+# published image is the scanned one, never a rebuild.
 #
 # `--no-cache-filter runtime` is a supply-chain control, not an optimisation
 # opt-out. The runtime stage runs `apk upgrade`, and its cache key is the pinned
@@ -190,34 +204,36 @@ docker:build:
 # OpenSSL 3.5.7 -> 3.5.8 fix. The build stage still comes from cache: `npm ci` is
 # pinned by the lockfile, so replaying it is safe.
 #
-# The Docker Hub credential is a protected, masked variable (managed in the
-# opentofu repo), so it exists only in pipelines for protected refs -- every tag is
-# protected. The published reference, pinned by tag and digest, is handed to the
-# release job as a dotenv variable so it is never retyped by hand.
-docker:push:
+# ANCHOR_WATCH_VERSION carries the release version into the build.
+#
+# The candidate's reference, pinned by digest, goes to the later stages as the
+# dotenv variable CONTAINER_SCAN_IMAGE: the scans read it, and docker:publish
+# copies exactly that digest.
+docker:candidate:
   extends: .docker:base
-  # Publishes the release image other repos digest-pin. A release is not a retry.
+  # Builds the image a release publishes. A release is not a retry.
   interruptible: false
+  variables:
+    CANDIDATE: "$CI_REGISTRY_IMAGE/candidate"
   script:
-    - echo "$DOCKERHUB_TOKEN" | docker login --password-stdin -u "$DOCKERHUB_USERNAME"
     - >
       docker buildx build --push
       --platform linux/amd64,linux/arm64
       --target runtime
-      --tag $IMAGE:$CI_COMMIT_TAG
-      --tag $IMAGE:latest
+      --build-arg ANCHOR_WATCH_VERSION=$CI_COMMIT_TAG
+      --tag $CANDIDATE:$CI_COMMIT_TAG
       --no-cache-filter runtime
       --cache-to type=registry,ref=$CI_REGISTRY_IMAGE/cache-image,mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true
       --cache-from type=registry,ref=$CI_REGISTRY_IMAGE/cache-image
       --provenance=false
       -f Dockerfile .
-    - DIGEST="$(docker buildx imagetools inspect "$IMAGE:$CI_COMMIT_TAG" --format '{{.Manifest.Digest}}')"
+    - DIGEST="$(docker buildx imagetools inspect "$CANDIDATE:$CI_COMMIT_TAG" --format '{{.Manifest.Digest}}')"
     - test -n "$DIGEST"
-    - echo "published $IMAGE:$CI_COMMIT_TAG@$DIGEST"
-    - echo "PINNED_IMAGE_REF=$IMAGE:$CI_COMMIT_TAG@$DIGEST" > image.env
+    - echo "candidate $CANDIDATE:$CI_COMMIT_TAG@$DIGEST"
+    - echo "CONTAINER_SCAN_IMAGE=$CANDIDATE@$DIGEST" > candidate.env
   artifacts:
     reports:
-      dotenv: image.env
+      dotenv: candidate.env
   rules:
     - if: $CI_COMMIT_TAG
 
@@ -236,13 +252,13 @@ docker:push:
 # Scanner images stay digest-pinned and are maintained by Renovate.
 
 # Which image the container scan looks at:
-#   release pipeline -> the tag just pushed
-#   weekly schedule  -> whatever :latest currently resolves to
+#   release pipeline -> the candidate docker:candidate pushed to this project's
+#                       registry, pinned by digest. CONTAINER_SCAN_IMAGE arrives
+#                       from that job's dotenv report, so the tag rule sets none.
+#   weekly schedule  -> whatever Docker Hub's :latest currently resolves to
 .scan-target:
   rules:
     - if: $CI_COMMIT_TAG
-      variables:
-        CONTAINER_SCAN_IMAGE: "$IMAGE:$CI_COMMIT_TAG"
     - if: $CI_PIPELINE_SOURCE == "schedule"
       variables:
         CONTAINER_SCAN_IMAGE: "$IMAGE:latest"
@@ -337,15 +353,22 @@ security:dependencies:
     - if: $CI_COMMIT_TAG
     - if: $CI_PIPELINE_SOURCE == "schedule"
 
-# SBOM of the published image.
+# SBOM of the image under scan: the release candidate on a tag, the published
+# :latest on the schedule.
 security:sbom:
   extends: .scan-target
   stage: security
   image:
     name: anchore/syft:v1.57.2-debug@sha256:f0368b2eb2177250966df45efbd34aa6e9809539ebd391e99eb3bed448564ebb
     entrypoint: [""]
-  # The published image is public on Docker Hub, so syft pulls it anonymously.
+  # Both registries are public -- this project's on GitLab, and Docker Hub -- so
+  # syft pulls either image anonymously.
   script:
+    - |
+      if [ -z "$CONTAINER_SCAN_IMAGE" ]; then
+        echo "No image to scan. In a tag pipeline, CONTAINER_SCAN_IMAGE comes from docker:candidate."
+        exit 1
+      fi
     # /syft because the binary is at filesystem root in the debug image and / is
     # not in PATH.
     - >-
@@ -360,10 +383,11 @@ security:sbom:
       - sbom.syft.json
     expire_in: 45 days
 
-# Vulnerability scan of that SBOM. This is the job that replaces the old weekly
-# rebuild: on the schedule it tells us when the pinned base image has aged into
-# known CVEs, which is the signal to take Renovate's base-digest bump and cut a
-# release.
+# Vulnerability scan of that SBOM. On a tag it is the gate a release must pass
+# before docker:publish copies the candidate to Docker Hub. On the schedule it is
+# the job that replaces the old weekly rebuild: it tells us when the pinned base
+# image has aged into known CVEs, which is the signal to take Renovate's
+# base-digest bump and cut a release.
 security:container:
   extends: .scan-target
   stage: security
@@ -392,12 +416,83 @@ security:container:
     expire_in: 30 days
 
 ##############################
+# Publish
+##############################
+# Publish a release to Docker Hub by copying the scanned candidate there. Tag
+# pipelines only.
+#
+# It sits in the publish stage, after security, with no `needs:`, so it starts only
+# once every security job has passed -- the dependency scan and the exception audit
+# as well as the container scan. When any of them fails, the candidate stays in
+# this project's registry and nothing reaches Docker Hub.
+#
+# The copy is registry to registry, from the candidate's digest, with no rebuild:
+# the manifest list consumers pin is the one that was scanned. The job then reads
+# the digest back from Docker Hub and fails unless it matches.
+#
+# Release tags are immutable on Docker Hub, and .docker:base retries this job, so
+# it is safe to run twice: when the version tag already holds the scanned digest it
+# only updates :latest, and when it holds any other digest it fails without
+# touching anything.
+#
+# The Docker Hub credential is a protected, masked variable (managed in the
+# opentofu repo), so it exists only in pipelines for protected refs -- every tag is
+# protected -- and only this job logs in with it. The published reference, pinned
+# by tag and digest, is handed to the release job as a dotenv variable so it is
+# never retyped by hand.
+docker:publish:
+  extends: .docker:base
+  stage: publish
+  # Publishes the release image other repos pin. A release is not a retry.
+  interruptible: false
+  dependencies:
+    - docker:candidate
+  script:
+    - echo "$DOCKERHUB_TOKEN" | docker login --password-stdin -u "$DOCKERHUB_USERNAME"
+    - |
+      set -e
+      case "$CONTAINER_SCAN_IMAGE" in
+        "$CI_REGISTRY_IMAGE/candidate@sha256:"*) ;;
+        *)
+          echo "Expected the candidate's digest reference from docker:candidate, got '$CONTAINER_SCAN_IMAGE'. Nothing is published."
+          exit 1
+          ;;
+      esac
+      DIGEST="${CONTAINER_SCAN_IMAGE#*@}"
+      if EXISTING="$(docker buildx imagetools inspect "$IMAGE:$CI_COMMIT_TAG" --format '{{.Manifest.Digest}}' 2>inspect.err)"; then
+        if [ "$EXISTING" != "$DIGEST" ]; then
+          echo "$IMAGE:$CI_COMMIT_TAG already exists as $EXISTING, not the scanned $DIGEST. Nothing is published."
+          exit 1
+        fi
+        echo "$IMAGE:$CI_COMMIT_TAG already holds the scanned digest; updating :latest only."
+        docker buildx imagetools create --tag "$IMAGE:latest" "$CONTAINER_SCAN_IMAGE"
+      elif grep -qF "$IMAGE:$CI_COMMIT_TAG: not found" inspect.err; then
+        docker buildx imagetools create --tag "$IMAGE:$CI_COMMIT_TAG" --tag "$IMAGE:latest" "$CONTAINER_SCAN_IMAGE"
+      else
+        echo "Could not check whether $IMAGE:$CI_COMMIT_TAG exists:"
+        cat inspect.err
+        exit 1
+      fi
+      PUBLISHED="$(docker buildx imagetools inspect "$IMAGE:$CI_COMMIT_TAG" --format '{{.Manifest.Digest}}')"
+      if [ "$PUBLISHED" != "$DIGEST" ]; then
+        echo "Docker Hub holds $PUBLISHED for $IMAGE:$CI_COMMIT_TAG, not the scanned $DIGEST."
+        exit 1
+      fi
+      echo "published $IMAGE:$CI_COMMIT_TAG@$DIGEST"
+      echo "PINNED_IMAGE_REF=$IMAGE:$CI_COMMIT_TAG@$DIGEST" > image.env
+  artifacts:
+    reports:
+      dotenv: image.env
+  rules:
+    - if: $CI_COMMIT_TAG
+
+##############################
 # Release
 ##############################
 # The GitLab release for a tag: the version's notes, plus the image reference pinned
 # by tag and digest. It sits in the last stage, so it is created only after the
-# image is published AND the security stage has passed against it -- the release is
-# the announcement, and it never advertises an image that failed its scan.
+# security stage has passed and the image is published -- the release is the
+# announcement, and it never advertises an image that failed its scan.
 #
 # The notes are written before tagging, in release-notes/<version>.md on the commit
 # being tagged; a tag without one fails here rather than publishing an empty page.
@@ -405,10 +500,9 @@ security:container:
 # waits for it to exist and publishes the same title and description, so the two
 # are identical by construction.
 #
-# `dependencies:` and NOT `needs:`: it fetches docker:push's dotenv (the pinned
-# reference) without a DAG edge, so the job still waits for the whole security
-# stage by stage ordering. A `needs:` would let it publish the moment the image
-# existed, ahead of the container scan.
+# `dependencies:` and NOT `needs:`: it fetches docker:publish's dotenv (the pinned
+# reference) without a DAG edge, so the job waits for every earlier stage by stage
+# ordering, never for one job alone.
 #
 # release-cli is the tool the `release:` keyword drives, and it authenticates with
 # the job's own token. The tag is a two-platform index (linux/amd64 and
@@ -418,7 +512,7 @@ release:gitlab:
   image: registry.gitlab.com/gitlab-org/release-cli:v0.24.0@sha256:3f52d526f48e8d10625c722fa6d6423ee82aadeae1b1aa91f07b62551d96dacf
   interruptible: false
   dependencies:
-    - docker:push
+    - docker:publish
   script:
     - NOTES="release-notes/$CI_COMMIT_TAG.md"
     - |
@@ -428,7 +522,7 @@ release:gitlab:
       fi
     - |
       if [ -z "$PINNED_IMAGE_REF" ]; then
-        echo "PINNED_IMAGE_REF did not arrive from docker:push. Nothing is published."
+        echo "PINNED_IMAGE_REF did not arrive from docker:publish. Nothing is published."
         exit 1
       fi
     - cp "$NOTES" release-description.md

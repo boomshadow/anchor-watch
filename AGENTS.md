@@ -56,6 +56,13 @@ Publishing happens **only from a git tag**. Branch pushes build for validation a
 never push. Semver without a `v` prefix; the git tag and the image
 tag are the same string.
 
+A tag pipeline builds the image once and pushes it to the mirror project's own GitLab
+registry as a release candidate (`docker:candidate`). The security stage scans that
+candidate by digest, and only when every security job passes does `docker:publish`
+copy it to Docker Hub — registry to registry, never rebuilt, and checked to carry the
+scanned digest. Docker Hub only ever holds images that passed their scans. A tag whose
+scans fail publishes nothing; its version is skipped and the fix ships as the next one.
+
 Consumers pin `image:<version>@sha256:<digest>` — tag *and* digest. The tag says which
 version a pin is, which is what lets Renovate propose the next one; the digest is the
 integrity check. Release tags are immutable on Docker Hub, so a published tag can never
@@ -78,7 +85,7 @@ is what lets the tag point at one not yet created.
 Every version has a GitLab release and a GitHub release with the same title and notes.
 The tag pipeline creates the GitLab one (`release:gitlab`) from
 `release-notes/<version>.md` plus the image reference pinned by digest, and only after
-the image is published and its scans pass. `.github/workflows/github-release.yml` waits
+its scans pass and the image is published. `.github/workflows/github-release.yml` waits
 for it and copies it to GitHub. Neither is ever created by hand.
 
 ### Cutting a release
@@ -94,7 +101,7 @@ for it and copies it to GitHub. Neither is ever created by hand.
    git push origin <version>
    ```
 
-3. The mirror picks the tag up, and its pipeline builds, publishes, scans and creates
+3. The mirror picks the tag up, and its pipeline builds, scans, publishes and creates
    the GitLab release; the GitHub release follows. Watch the tag pipeline on the mirror,
    not the GitHub Actions run.
 
@@ -129,8 +136,8 @@ for a bad release is the next version.
 - **The one deliberate exception is `apk`.** Alpine removes old package versions from
   its repository as it moves, so version-pinning them breaks builds unpredictably.
   What refreshes them instead is `apk upgrade` at build time plus
-  `--no-cache-filter runtime` on the build and push jobs, which stops the layer being
-  replayed from the registry cache. The base-image digest is not enough on its own:
+  `--no-cache-filter runtime` on the build and candidate jobs, which stops the layer
+  being replayed from the registry cache. The base-image digest is not enough on its own:
   Alpine fixes packages in the repository without rebuilding the base image, so a
   digest bump may never come. The weekly Grype scan against the published image is
   the signal that a release is overdue. `hadolint` DL3018 is ignored for this reason

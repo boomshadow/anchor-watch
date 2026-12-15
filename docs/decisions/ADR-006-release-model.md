@@ -11,7 +11,7 @@ tags: [release, versioning, semver, tags, pinning, immutable-tags, docker-hub, c
 
 anchor-watch is one product under one version (ADR-001): the image and every plug that runs it ship together. A consumer pins a plug at a version, and the plug runs the image at a version. Those two versions have to be the same, or a component runs commands its image does not have.
 
-A plug is fetched by tag — `include: component:` at a version, a remote include whose URL holds the tag — so it can look nothing up when it runs. The version it runs has to be written into the file it is.
+A plug is fetched by tag — `include: component:` at a version, a remote include whose URL holds the tag, a GitHub Action used at a tag — so it can look nothing up when it runs. The version it runs has to be written into the file it is.
 
 The image's digest exists only once the tag pipeline has built it, after the tag that names the release, so a file in the tagged commit cannot carry the digest of the image that commit produces.
 

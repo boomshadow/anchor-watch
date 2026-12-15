@@ -1,6 +1,6 @@
 ---
 title: "Integrations"
-description: "Behavioral expectations for the plugs that run anchor-watch where a repository works: the GitLab CI/CD components drift-check (job anchor-watch, anchor-watch drift) and index-check (job index-check, anchor-watch index --check), their stage and image inputs, rules (once per change), credential and overrides; using them from another GitLab instance by mirror or with include: remote and include: cache; the Renovate preset that offers only released versions and updates URLs and image inputs; the version literal every plug carries and scripts/version.sh that keeps it in step with the release tag; and how this repository's own pipeline tests its components. The local plug is specified in SPEC-002."
+description: "Behavioral expectations for the plugs that run anchor-watch where a repository works: the GitLab CI/CD components drift-check (job anchor-watch, anchor-watch drift) and index-check (job index-check, anchor-watch index --check), their stage and image inputs, drift-check's branch_pipelines and skip_renovate inputs, rules (once per change; merge request pipelines only by default), credential and overrides; using them from another GitLab instance by mirror or with include: remote and include: cache; the Renovate preset that offers only released versions and updates URLs and image inputs; the version literal every plug carries and scripts/version.sh that keeps it in step with the release tag; and how this repository's own pipeline tests its components. The local plug is specified in SPEC-002."
 status: accepted
 tags: [integrations, plugs, gitlab, ci-components, catalog, include-remote, renovate, versioning, release, local-plug]
 ---
@@ -32,8 +32,12 @@ Each defines exactly one job and nothing else: no `workflow:`, no `default:`, no
 |---|---|---|
 | `stage` | `test` | The stage the job runs in |
 | `image` | `docker.io/boomshadow/anchor-watch:<version>`, the release the component belongs to | The image the job runs in |
+| `branch_pipelines` | `false` | `drift-check` only. Whether the job also runs in branch pipelines (Rules, below) |
+| `skip_renovate` | `false` | `drift-check` only. Whether the job skips Renovate's branches (Rules, below) |
 
 `image` exists for pulling the same version through a mirror or a Dependency Proxy. The job runs the commands of the version the component was released with, so an image of another version can lack them.
+
+`branch_pipelines` and `skip_renovate` are booleans. A boolean input set inside a larger string is interpolated as the text `true` or `false`, so the component compares each as a quoted string in its rules ([inputs](https://docs.gitlab.com/ci/inputs/#input-types), [troubleshooting](https://docs.gitlab.com/ci/inputs/#yaml-syntax-errors-when-using-inputs-in-rules)). That works the same in a remote include.
 
 A credential is never an input: an input's value is part of the pipeline configuration, which the job log and the project's files show.
 
@@ -41,14 +45,25 @@ A credential is never an input: an input's value is part of the pipeline configu
 
 | Component | Runs in |
 |---|---|
-| `drift-check` | The merge request pipeline of a branch with an open merge request; otherwise the branch pipeline of any branch other than the default |
+| `drift-check` | Every merge request pipeline. With `branch_pipelines: true`, also the branch pipeline of any branch other than the default, until the branch has an open merge request |
 | `index-check` | The merge request pipeline of a branch with an open merge request; otherwise the branch pipeline of any branch, the default branch included |
 
-So each job runs once per change: a branch's pipelines run it until a merge request is open, and from then on its merge request pipelines do. A project with no merge requests, such as a pull mirror of a repository hosted elsewhere, runs it in its branch pipelines. Neither runs in a scheduled pipeline or a tag pipeline.
+Neither runs in a scheduled pipeline or a tag pipeline.
+
+`drift-check` with `branch_pipelines` at its default, `false`, runs in merge request pipelines only, the usual GitLab convention: a branch is checked once its merge request is open, and each push to it after that. A project with no merge requests, such as a pull mirror of a repository hosted elsewhere, sets `branch_pipelines: true`; with the default it gets no drift check at all. With `true`, a branch's pipelines run the job until a merge request is open, and from then on its merge request pipelines do, so each change is still checked once.
+
+`drift-check` with `skip_renovate: true` never runs for a branch whose name starts with `renovate/`, Renovate's default branch prefix: neither in its merge request pipelines nor, with `branch_pipelines: true`, in its branch pipelines. The default, `false`, checks Renovate's changes like any other. That is what catches a version bump that leaves a document stating the old value (SPEC-002's altitude findings), at the cost of a Claude run for each Renovate update.
+
+| `branch_pipelines` | `skip_renovate` | Merge request pipeline | Branch pipeline, no open merge request | Default branch |
+|---|---|---|---|---|
+| `false` | `false` | Runs | — | — |
+| `false` | `true` | Runs, except for `renovate/` branches | — | — |
+| `true` | `false` | Runs | Runs | — |
+| `true` | `true` | Runs, except for `renovate/` branches | Runs, except for `renovate/` branches | — |
 
 `drift-check` follows every change on its way to the default branch. It does not deepen the clone or fetch the default branch itself; `anchor-watch drift` does that (SPEC-002, "Choosing the Commits").
 
-`index-check` also runs on the default branch because two changes can each carry a fresh index and still leave a stale one once both are merged, and the default branch is where that shows.
+`index-check` takes neither input. It needs no credential, and it also runs on the default branch because two changes can each carry a fresh index and still leave a stale one once both are merged, and the default branch is where that shows.
 
 A project whose own `workflow:` rules never create merge request pipelines, while it has merge requests open, runs neither job for a branch with an open merge request. Such a project replaces the job's `rules` with an override (below). A component never sets `workflow:` rules.
 

@@ -168,7 +168,7 @@ Renovate looks GitHub releases and `github>` presets up on github.com wherever i
 
 ## Version Literals
 
-Every plug names the image as `docker.io/boomshadow/anchor-watch:<version>`, written out as a literal, because a consumer fetches a plug by tag and can look nothing else up. `scripts/version.sh` keeps those literals in step. It lists the plugs in one place, and runs under POSIX `sh`.
+Every plug carries the release version as a literal, because a consumer fetches a plug by tag and can look nothing else up. Most name the image as `docker.io/boomshadow/anchor-watch:<version>`; the Claude Code plugin's manifest states the version alone. `scripts/version.sh` keeps those literals in step. It lists the plugs in one place, and runs under POSIX `sh`.
 
 | Command | Exit codes |
 |---|---|

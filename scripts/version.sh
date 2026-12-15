@@ -6,10 +6,10 @@
 #   scripts/version.sh check --tag <tag>   ... and that version is <tag>
 #   scripts/version.sh set <version>       rewrite every plug's version, then check
 #
-# A plug is a file consumers run by reference that names the image by version.
-# Each one carries the version as a literal `docker.io/boomshadow/anchor-watch:<version>`
-# on the line that uses it, because a consumer fetches a plug by tag and can look
-# nothing else up. PLUGS lists them, one per line: the path, then the text that
+# A plug is a file consumers run by reference that carries the release version.
+# Most carry it as a literal `docker.io/boomshadow/anchor-watch:<version>` on the
+# line that uses it, because a consumer fetches a plug by tag and can look nothing
+# else up. PLUGS lists those, one per line: the path, then the text that
 # comes before and after the literal on the line in use, as extended regular
 # expressions. A new plug is added here and nowhere else.
 #

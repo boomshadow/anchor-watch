@@ -154,11 +154,13 @@ lint:base-lockstep:
 
 # Validate the build on branches. Deliberately does NOT push: only a tag publishes.
 #
-# It builds the Dockerfile's `smoke` stage for both platforms, which builds the
-# runtime image and then starts node, the Claude Code binary and the Agent SDK
-# inside it -- arm64 under emulation on the BuildKit host. A missing shared library
-# never fails a build on its own (4.1.0 shipped without libatomic that way); this
-# job is what catches it. The output is the build cache and nothing else.
+# It builds the Dockerfile's `test` stage for both platforms, which builds the
+# runtime image, starts node, the Claude Code binary, the Agent SDK and the
+# anchor-watch command inside it (the `smoke` stage), runs the test suite, and
+# checks this repository's spec and ADR indexes -- arm64 under emulation on the
+# BuildKit host. A missing shared library never fails a build on its own (4.1.0
+# shipped without libatomic that way); this job is what catches it. The output is
+# the build cache and nothing else.
 #
 # `--no-cache-filter runtime` for the same reason as the push job below: a
 # validation build that replays a stale `apk` layer is not validating what a
@@ -172,7 +174,7 @@ docker:build:
     - >
       docker buildx build
       --platform linux/amd64,linux/arm64
-      --target smoke
+      --target test
       --no-cache-filter runtime
       --cache-from type=registry,ref=$CI_REGISTRY_IMAGE/cache-image
       --provenance=false

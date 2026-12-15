@@ -1,0 +1,39 @@
+# The child pipeline the component-test job in .gitlab-ci.yml triggers: this
+# branch's own components, included at the commit under test (SPEC-003).
+#
+# Including them validates their spec and inputs: a template that does not
+# interpolate fails this pipeline's creation. drift-check is included with every
+# input set, so each one's definition is validated, and never runs: a change is
+# never judged by the drift check it changes (ADR-007). index-check runs against
+# this repository's own indexes in the dev image docker:build pushed for the
+# same commit, so a branch proves the component and the image together before
+# any release names them.
+include:
+  - component: $CI_SERVER_FQDN/$CI_PROJECT_PATH/drift-check@$CI_COMMIT_SHA
+    inputs:
+      stage: test
+      image: $CI_REGISTRY_IMAGE/dev:$CI_COMMIT_SHORT_SHA
+      branch_pipelines: true
+      skip_renovate: true
+  - component: $CI_SERVER_FQDN/$CI_PROJECT_PATH/index-check@$CI_COMMIT_SHA
+    inputs:
+      stage: test
+      image: $CI_REGISTRY_IMAGE/dev:$CI_COMMIT_SHORT_SHA
+
+# Only ever a child of the component-test job.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "parent_pipeline"
+
+default:
+  interruptible: true
+
+# The parent's component-test job decides when this pipeline exists, so the
+# components' own rules are replaced: `rules` replace a component's (SPEC-003).
+index-check:
+  rules:
+    - when: on_success
+
+anchor-watch:
+  rules:
+    - when: never

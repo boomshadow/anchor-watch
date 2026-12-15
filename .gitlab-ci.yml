@@ -51,34 +51,29 @@ stages:
   - lint
   - build
   - component-test
+  - drift-detection
   - security
   - publish
   - release
 
 ############################
-# Components under test
+# Drift detection
 ############################
-# This project's own components, included at the commit under test (GitLab's
-# documented way to test a component in its own project). Including them
-# validates their spec and inputs in every pipeline: a template that does not
-# interpolate fails the pipeline's creation.
+# This repository's own changes are checked by its last released drift-check
+# component, like any consumer's (ADR-007): a change is never judged by the
+# drift check it changes. Renovate proposes the next release here as it does
+# everywhere else, so the check moves forward one release behind the code.
 #
-# index-check runs against this repository's own indexes in the dev image
-# docker:build pushes for the same commit, so a branch proves the component and
-# the image together before any release names them. drift-check is included,
-# with every input set so each one's definition is validated, and never run
-# here: a change is never judged by the drift check it changes (SPEC-003).
+# branch_pipelines: this project is a pull mirror with no merge requests, so a
+# branch pipeline is the only place a change can be checked. The component's own
+# rules keep the job off the default branch, tag pipelines and the schedule.
+# The Claude credential is the project's masked CLAUDE_CODE_OAUTH_TOKEN
+# (managed in the opentofu repo).
 include:
-  - component: $CI_SERVER_FQDN/$CI_PROJECT_PATH/drift-check@$CI_COMMIT_SHA
+  - component: gitlab.com/boomshadow-dev/anchor-watch/drift-check@5.0.0
     inputs:
-      stage: component-test
-      image: $CI_REGISTRY_IMAGE/dev:$CI_COMMIT_SHORT_SHA
+      stage: drift-detection
       branch_pipelines: true
-      skip_renovate: true
-  - component: $CI_SERVER_FQDN/$CI_PROJECT_PATH/index-check@$CI_COMMIT_SHA
-    inputs:
-      stage: component-test
-      image: $CI_REGISTRY_IMAGE/dev:$CI_COMMIT_SHORT_SHA
 
 ############################
 # Variables
@@ -273,17 +268,26 @@ docker:build:
 ##############################
 # Component test
 ##############################
-# The included components' jobs (see "Components under test" above), narrowed to
-# this project's branch pipelines, where docker:build has pushed the dev image
-# they run in. Defining a job with the component's job name is how any consumer
-# overrides a component's keywords (SPEC-003); `rules` replace the component's.
-index-check:
+# This branch's own components, tested in a child pipeline (ci/component-test.yml)
+# that includes them at the commit under test, GitLab's documented way to test a
+# component in its own project. A template that does not interpolate fails the
+# child pipeline's creation, and so this job; index-check runs in the dev image
+# docker:build pushed for the same commit. The child is separate because the
+# released drift-check above defines the same job names: in one pipeline the two
+# includes would merge into one job, and the branch's template could then change
+# the check that judges it.
+#
+# strategy: depend makes this job's result the child's. GitLab reports the child
+# to GitHub under its own context (ci/gitlab/gitlab.com/component-test), so the
+# required check stays this pipeline's.
+component-test:
+  stage: component-test
   rules:
     - !reference [.rules-validate, rules]
-
-anchor-watch:
-  rules:
-    - when: never
+  trigger:
+    include:
+      - local: ci/component-test.yml
+    strategy: depend
 
 # Build the release image and push it to this project's GitLab registry as the
 # release candidate. Tag pipelines only.

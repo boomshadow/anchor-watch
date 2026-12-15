@@ -140,16 +140,17 @@ Between releases the plugs name the last release, whose notes exist. A release p
 
 This repository's pipeline runs `check` on every branch, and `check --tag` as the first job of every tag pipeline, ahead of any build. A tag the plugs do not name, or a tag without release notes, builds, scans and publishes nothing.
 
-## Testing the Components Here
+## This Repository's Own Pipeline
 
-This repository's pipeline includes both components at the commit under test, with `$CI_SERVER_FQDN/$CI_PROJECT_PATH/<component>@$CI_COMMIT_SHA`, so a template that does not interpolate fails the pipeline's creation. In branch pipelines, the build pushes the commit's runtime image to the project's own registry as `dev:<short sha>`, and the included `index-check` job runs in that image against this repository's own indexes.
+This repository's changes are drift-checked by the last released `drift-check` component, included at its version like in any consuming repository, with `branch_pipelines: true` because the GitLab project is a pull mirror with no merge requests (ADR-007). Its job runs in branch pipelines on every branch but the default, after the build and the component test, and never in tag or scheduled pipelines.
 
-The included `drift-check` job never runs here: a change is never judged by the drift check it changes.
+The branch's own templates are tested in a child pipeline, `ci/component-test.yml`, which a `component-test` job triggers in branch pipelines. The child includes both components at the commit under test, with `$CI_SERVER_FQDN/$CI_PROJECT_PATH/<component>@$CI_COMMIT_SHA`, so a template that does not interpolate fails the child pipeline's creation, and with it the `component-test` job. In branch pipelines, the build pushes the commit's runtime image to the project's own registry as `dev:<short sha>`, and the child's `index-check` job runs in that image against this repository's own indexes. The child's `drift-check` job never runs: a change is never judged by the drift check it changes.
 
 ## Related Artifacts
 
 - ADR-001 — one versioned product, delivered through thin plugs
 - ADR-006 — the release model: one version, tag pins, publishing
+- ADR-007 — this repository's changes are checked by its last release
 - SPEC-001 — `anchor-watch index`, which `index-check` runs
 - SPEC-002 — `anchor-watch drift`, which `drift-check` runs, and the local plug
-- Tests live in `test/version.test.mjs`: `scripts/version.sh` (check, check --tag, set, usage, the line in use, tracked files only, release notes), and the shipped plugs: one version across them, and each template's shape (inputs, a single job, no component context or input functions, no credential input) and rules (never scheduled; once per change, with an open merge request in its merge request pipeline). The pipeline's `component-test` stage runs the included `index-check` against this repository.
+- Tests live in `test/version.test.mjs`: `scripts/version.sh` (check, check --tag, set, usage, the line in use, tracked files only, release notes), and the shipped plugs: one version across them, and each template's shape (inputs, a single job, no component context or input functions, no credential input) and rules (never scheduled; once per change, with an open merge request in its merge request pipeline). The `component-test` job's child pipeline runs the branch's `index-check` against this repository.

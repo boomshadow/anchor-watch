@@ -2,13 +2,24 @@
 // own throwaway repository, never in the checkout the tests live in.
 
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { describe, test } from "node:test";
-import { explainOwnership } from "../src/git.mjs";
+import { explainOwnership, inGithubWorkspace } from "../src/git.mjs";
 import { collect, SETS } from "../src/index/generate.mjs";
-import { adr, CLI, commit, fixture, git, run, spec, tempDir, write } from "./helpers.mjs";
+import { adr, CLI, commit, ENV, fixture, git, run, spec, tempDir, write } from "./helpers.mjs";
+
+// Runs the CLI like run(), with `extra` in place of any GitHub Actions variables
+// the tests themselves run under.
+function runWith(cwd, extra, ...args) {
+  const env = { ...ENV };
+  delete env.GITHUB_ACTIONS;
+  delete env.GITHUB_WORKSPACE;
+  const result = spawnSync(process.execPath, [CLI, ...args], { cwd, env: { ...env, ...extra }, encoding: "utf-8" });
+  if (result.error) throw result.error;
+  return { code: result.status, stdout: result.stdout, stderr: result.stderr };
+}
 
 const read = (repo, path) => readFileSync(join(repo, path), "utf-8");
 const specIndex = (repo) => read(repo, "docs/specs/INDEX.md");
@@ -410,12 +421,33 @@ describe("directory layout", () => {
 });
 
 describe("a repository owned by another user", () => {
+  const DUBIOUS = "fatal: detected dubious ownership in repository at '/repo'\n";
+
   test("git's refusal is explained, not bypassed", () => {
-    assert.match(
-      explainOwnership("fatal: detected dubious ownership in repository at '/repo'\n"),
-      /belongs to another user.*-u "\$\(id -u\):\$\(id -g\)"/,
-    );
-    assert.equal(explainOwnership("fatal: not a git repository"), null);
+    assert.match(explainOwnership(DUBIOUS, {}), /belongs to another user.*-u "\$\(id -u\):\$\(id -g\)"/);
+    assert.equal(explainOwnership("fatal: not a git repository", {}), null);
+  });
+
+  test("in GitHub Actions the refusal says only the job's own checkout is trusted", () => {
+    const message = explainOwnership(DUBIOUS, { GITHUB_ACTIONS: "true" });
+    assert.match(message, /trusts only the job's own checkout at \$GITHUB_WORKSPACE/);
+    assert.match(message, /path:, is not supported/);
+    assert.doesNotMatch(message, /docker run/);
+  });
+
+  test("only GitHub Actions' own workspace, by its real path, is trusted", () => {
+    const workspace = realpathSync(tempDir());
+    const sub = join(workspace, "sub");
+    mkdirSync(sub);
+    const link = join(tempDir(), "link");
+    symlinkSync(workspace, link);
+    const gh = { GITHUB_ACTIONS: "true", GITHUB_WORKSPACE: workspace };
+    assert.equal(inGithubWorkspace(workspace, gh), true);
+    assert.equal(inGithubWorkspace(link, gh), true);
+    assert.equal(inGithubWorkspace(sub, gh), false);
+    assert.equal(inGithubWorkspace(workspace, { GITHUB_WORKSPACE: workspace }), false);
+    assert.equal(inGithubWorkspace(workspace, { GITHUB_ACTIONS: "false", GITHUB_WORKSPACE: workspace }), false);
+    assert.equal(inGithubWorkspace(workspace, { GITHUB_ACTIONS: "true" }), false);
   });
 
   // Changing a file's owner needs root, which the image's test stage has.
@@ -430,6 +462,22 @@ describe("a repository owned by another user", () => {
     const result = run(repo, "index", "--check", "--ref", "HEAD");
     assert.equal(result.code, 2);
     assert.match(result.stderr, /belongs to another user/);
+  });
+
+  test("in GitHub Actions the job's own workspace is read, and a subdirectory checkout is refused", { skip: !root && "needs root to change ownership" }, () => {
+    const workspace = fixture();
+    spec(workspace, "SPEC-001-thing.md");
+    run(workspace, "index");
+    commit(workspace, "fresh");
+    assert.equal(spawnSync("chown", ["-R", "4321:4321", workspace]).status, 0);
+    const own = runWith(workspace, { GITHUB_ACTIONS: "true", GITHUB_WORKSPACE: workspace }, "index", "--check", "--ref", "HEAD");
+    assert.equal(own.code, 0, own.stderr);
+    const parent = runWith(workspace, { GITHUB_ACTIONS: "true", GITHUB_WORKSPACE: dirname(workspace) }, "index", "--check", "--ref", "HEAD");
+    assert.equal(parent.code, 2);
+    assert.match(parent.stderr, /trusts only the job's own checkout/);
+    const outside = runWith(workspace, { GITHUB_WORKSPACE: workspace }, "index", "--check", "--ref", "HEAD");
+    assert.equal(outside.code, 2);
+    assert.match(outside.stderr, /docker run -u/);
   });
 });
 

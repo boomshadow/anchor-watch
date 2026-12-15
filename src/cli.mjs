@@ -57,7 +57,9 @@ const DRIFT_USAGE = `Usage: anchor-watch drift [--base <rev> --head <rev>] [--ru
 
 Environment: ANCHOR_WATCH_MODEL selects the model claude uses.
 
-Exit codes: 0 no drift, 1 drift found, 2 no verdict (the commits cannot be
+A GitHub pull request from a fork is skipped: drift prints why and exits 0.
+
+Exit codes: 0 no drift (or skipped), 1 drift found, 2 no verdict (the commits cannot be
 determined, claude failed or was denied a tool call, or bad usage).`;
 
 const INDEX_USAGE = `Usage: anchor-watch index [--check [--ref <ref>]]

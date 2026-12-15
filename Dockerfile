@@ -142,8 +142,8 @@ RUN node --version \
 # Runs the test suite against the anchor-watch command exactly as it ships --
 # the same node, git and source tree, on every published platform -- and then
 # checks this repository's own spec and ADR indexes with it. The tests, the
-# plugs they check (bin/, templates/), scripts/ and the docs are copied into
-# this stage only, so none of them reaches the runtime image.
+# plugs they check (bin/, templates/, actions/), scripts/ and the docs are
+# copied into this stage only, so none of them reaches the runtime image.
 #
 # It is the last stage, so a plain `docker build .` builds it too; build
 # `--target runtime` for the image itself.
@@ -153,6 +153,7 @@ FROM smoke AS test
 COPY test/ /opt/anchor-watch/test/
 COPY bin/ /opt/anchor-watch/bin/
 COPY templates/ /opt/anchor-watch/templates/
+COPY actions/ /opt/anchor-watch/actions/
 COPY scripts/ /opt/anchor-watch/scripts/
 COPY docs/ /tmp/repository/docs/
 WORKDIR /tmp/repository

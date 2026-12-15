@@ -29,7 +29,7 @@ The image puts `anchor-watch` on `PATH`. It runs at the root of the repository i
 
 With `--ref`, the check reads the committed state and nothing else. A fix that is edited or staged but not committed does not count, a dirty working tree does not matter, and a branch other than the checked-out one can be checked. This is what lets a pre-push hook judge exactly the commit being pushed. The command must then run at the top level of the repository's work tree; run anywhere else, it exits 2. A ref that does not resolve to a commit exits 2.
 
-git refuses to read a repository that belongs to another user unless that repository is listed in git's `safe.directory` setting. Listing it is the repository owner's decision, so the command never sets it. When git refuses, the command exits 2 and says to run as the repository's owner, which in a container means passing that user, for example `docker run -u "$(id -u):$(id -g)"`.
+git refuses to read a repository that belongs to another user unless that repository is listed in git's `safe.directory` setting. Listing it is the repository owner's decision, so the command never sets it, with one exception: in a GitHub Actions job (`GITHUB_ACTIONS` is `true`), when the repository is the job's own checkout, the directory `GITHUB_WORKSPACE` names, by real path, every git call the command makes lists that one directory, on git's command line (ADR-008). When git refuses, the command exits 2 and says to run as the repository's owner, which in a container means passing that user, for example `docker run -u "$(id -u):$(id -g)"`; in GitHub Actions, it says instead that only the job's own checkout is trusted, and that a checkout anywhere else, such as a subdirectory, is not supported.
 
 Without `--ref`, the working tree is read as it is on disk, and git is not needed.
 
@@ -121,4 +121,5 @@ A directory with no documents gets an index with the header, heading and table h
 
 - ADR-002 — one generator, in the image, using only the language runtime's built-in modules
 - ADR-001 — anchor-watch as one versioned product
-- Tests live in `test/` and follow the naming pattern `*.test.mjs`. They run the command in throwaway repositories: `index.test.mjs` covers the modes, validation, the index format and `--ref`; `frontmatter.test.mjs` covers the frontmatter subset. The Dockerfile's test stage runs them in the built image and checks this repository's own indexes.
+- ADR-008 — the GitHub Actions, and why a GitHub Actions job's own checkout is trusted for git
+- Tests live in `test/` and follow the naming pattern `*.test.mjs`. They run the command in throwaway repositories: `index.test.mjs` covers the modes, validation, the index format, `--ref`, the refusal of a repository owned by another user, and trusting only a GitHub Actions job's own workspace; `frontmatter.test.mjs` covers the frontmatter subset. The Dockerfile's test stage runs them in the built image and checks this repository's own indexes.

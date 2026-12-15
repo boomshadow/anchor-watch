@@ -1,6 +1,6 @@
 ---
 title: "Drift Check"
-description: "Behavioral expectations for `anchor-watch drift`, the CI one-shot, and its two halves `anchor-watch drift prepare` and `anchor-watch drift verdict`, plus the local plug bin/anchor-watch-local that runs a developer's own claude between them. Covers how the two commits are chosen in each environment (explicit, GitLab merge request including merged results and merge trains, GitLab branch pipeline, GitHub pull_request, local; pull_request_target refused), the run directory with plain exports of the head and base commits, the claude arguments (Read, Glob and Grep only, no shell) and isolation, the default instructions and the repository's additions from the base commit, the JSON verdict and how it is printed, cleanup, and exit codes."
+description: "Behavioral expectations for `anchor-watch drift`, the CI one-shot, and its two halves `anchor-watch drift prepare` and `anchor-watch drift verdict`, plus the local plug bin/anchor-watch-local that runs a developer's own claude between them. Covers how the two commits are chosen in each environment (explicit, GitLab merge request including merged results and merge trains, GitLab branch pipeline, GitHub pull_request, local; pull_request_target refused), skipping a GitHub pull request from a fork, the run directory with plain exports of the head and base commits, the claude arguments (Read, Glob and Grep only, no shell) and isolation, the default instructions and the repository's additions from the base commit, the JSON verdict and how it is printed, cleanup, and exit codes."
 status: accepted
 tags: [drift-detection, cli, claude, isolation, read-only, run-directory, base-commit, verdict, exit-codes, local-plug, ci]
 ---
@@ -13,7 +13,7 @@ SPEC-000 requires drift detection on every change. `anchor-watch drift` is that 
 
 | Command | Does | Exit codes |
 |---|---|---|
-| `anchor-watch drift [--base <rev> --head <rev>] [--run-dir <dir>]` | Prepares a run, runs the image's `claude` in it, and judges the output. The CI one-shot. | 0 no drift; 1 drift; 2 no verdict |
+| `anchor-watch drift [--base <rev> --head <rev>] [--run-dir <dir>]` | Prepares a run, runs the image's `claude` in it, and judges the output. The CI one-shot. | 0 no drift, or a fork's pull request skipped; 1 drift; 2 no verdict |
 | `anchor-watch drift prepare [--base <rev> --head <rev>] [--run-dir <dir>]` | Writes a run directory and prints its path | 0 prepared; 2 cannot prepare, including a change too large to check |
 | `anchor-watch drift verdict --run-dir <dir>` | Judges `claude`'s output for a run, prints the findings, and removes the run | 0 no drift; 1 drift; 2 no verdict |
 
@@ -32,7 +32,7 @@ The check compares a **base** commit with a **head** commit. The first rule that
    - In a **merged results** or **merge train** pipeline (`CI_MERGE_REQUEST_EVENT_TYPE` is `merged_result` or `merge_train`), the pipeline's commit merges the source branch into the target branch, so from the diff base the target branch's own later commits would show up as part of the change. The head is that merge commit, and the base is `CI_MERGE_REQUEST_PIPELINE_BASE_SHA` when GitLab sets it (GitLab documents it as showing only the merge request's changes), else the merge commit's first parent. A pipeline commit that is not a merge of two commits, with no pipeline base given, exits 2.
    - Otherwise the base is the merge request's diff base and the head is the pipeline's commit.
 3. **GitLab branch pipeline on a branch other than the default** (`CI_COMMIT_BRANCH`, `CI_DEFAULT_BRANCH` and `CI_COMMIT_SHA` are set, and the branch is not the default). This is how a pull mirror of a repository hosted elsewhere runs CI: it has branches and no merge requests. The clone is deepened, the default branch is fetched, and the base is the merge base of the default branch and the head, never the default branch's tip, whose later commits would otherwise show up reversed. A default branch name with characters other than letters, digits, `.`, `_`, `/` and `-` exits 2.
-4. **GitHub `pull_request` event** (`GITHUB_EVENT_NAME` is `pull_request`, and `GITHUB_EVENT_PATH` names the event payload). The head is the pull request's head commit and the base is the merge base of its base commit and its head. Commits missing from the clone are fetched. A payload without both commits exits 2. A `pull_request_target` event is **not** served: such a workflow runs with the base repository's secrets on a change that may come from a fork, which is the one place a drift check must not run. It falls to the next rule.
+4. **GitHub `pull_request` event** (`GITHUB_EVENT_NAME` is `pull_request`, and `GITHUB_EVENT_PATH` names the event payload). The head is the pull request's head commit and the base is the merge base of its base commit and its head. Nothing is fetched: the checkout's git directory belongs to the job, and the check writes nothing to it (ADR-008). A shallow clone, or one without either commit, exits 2 and says to check out with `actions/checkout` and `fetch-depth: 0`, which `actions/checkout`'s one-commit-deep default is not. A payload that cannot be read, or has no `pull_request` with both commits, exits 2. A `merge_group` event, from a merge queue, is not a `pull_request` event: in GitHub Actions it falls to rule 5 and exits 2. A `pull_request_target` event is **not** served: such a workflow runs with the base repository's secrets on a change that may come from a fork, which is the one place a drift check must not run. It falls to the next rule.
 5. **Any other CI** (`CI`, `GITLAB_CI` or `GITHUB_ACTIONS` is set) exits 2. A pipeline that is none of the above has no change to check, and the check never guesses one.
 6. **Local.** The head is `HEAD`, and the base is the merge base of `HEAD` and the remote's default branch: what `refs/remotes/origin/HEAD` points at, else `refs/remotes/origin/main`. Neither existing exits 2, saying to fetch or to pass `--base` and `--head`.
 
@@ -144,6 +144,8 @@ So no hook, MCP server, plugin beyond Claude Code's built-in ones, settings file
 
 Everything printed from the output is made safe for a terminal or a CI log first: C0 control characters other than tab and newline (escape and a lone carriage return among them), DEL, C1 control characters and bidirectional overrides are shown as `\uXXXX` escapes.
 
+In GitHub Actions (`GITHUB_ACTIONS` is `true`), a line of output that starts with `::` is a workflow command, and text from the output can hold one, since newlines are kept. There, everything the verdict prints for a run, findings, denials, the summary and `claude`'s own text alike, sits between `::stop-commands::<token>` and `::<token>::`, which turn workflow commands off and back on around it. The token is 32 hexadecimal characters, drawn at random for each run. GitHub reads workflow commands from standard error too, and the two streams can reach the log in either order, so in GitHub Actions the verdict prints everything, errors included, on standard output, between the markers.
+
 A directory without a run's `meta.json` is refused with exit 2 and left untouched.
 
 ### Cleanup
@@ -153,6 +155,10 @@ After judging, whatever the verdict, `drift verdict` removes every entry a run w
 ## The One-Shot
 
 `anchor-watch drift` runs `prepare`, then the image's own `claude` as above, then `verdict`, and exits with the verdict's code. A `claude` that cannot start, exits non-zero or writes nothing still reaches `verdict`, which exits 2 and cleans up.
+
+### Pull Requests From Forks
+
+In a GitHub `pull_request` event whose head repository is not its base repository (`pull_request.head.repo.full_name` against `pull_request.base.repo.full_name`), the one-shot checks nothing: it prints why, naming the fork, and exits 0 before preparing anything. A head repository that no longer exists, a deleted fork, counts as a fork. The check never runs a fork's change with the repository's credential (ADR-008). The skip applies whatever commits are given, since explicit `--base` and `--head` do not change whose change it is. In a GitHub Actions job the reason is printed as a `::notice` workflow command, so it shows on the run's summary. A `pull_request` payload without a base repository exits 2. To check a fork's change, a maintainer pushes it to a branch in the repository and opens the pull request from there. `drift prepare` and `drift verdict` do not skip; a CI job, the GitHub Action included, runs the one-shot.
 
 ## The Local Plug
 
@@ -175,5 +181,6 @@ The plug exits only 0, 1 or 2. Missing `docker`, a working directory outside a g
 - ADR-003 — the read-only tool set and the run's isolation
 - ADR-004 — the image as a CLI toolkit, with `claude` as the engine
 - ADR-005 — where the detector's instructions come from
+- ADR-008 — the GitHub Actions: why a fork's pull request is skipped, why nothing is fetched, and the stop-commands markers
 - SPEC-001 — the `anchor-watch` command and its exit-code convention
-- Tests live in `test/drift.test.mjs`, which runs with a stub `claude` and a stub `docker` from `test/stubs/`, so no model is called: choosing the commits in every environment, the run directory, both exports, the arguments, the base-commit additions, large diffs, the lock-file summary, the ceiling, every verdict case, printing, cleanup, the one-shot and the local plug. `test/claude-args.test.mjs` runs the image's real `claude` with the exact prepared arguments and no credential, so a Claude Code release that rejects one of them fails the image's build.
+- Tests live in `test/drift.test.mjs`, which runs with a stub `claude` and a stub `docker` from `test/stubs/`, so no model is called: choosing the commits in every environment (including the refusal of a shallow GitHub checkout, with nothing written to its git directory), skipping a fork's pull request, the stop-commands markers, the run directory, both exports, the arguments, the base-commit additions, large diffs, the lock-file summary, the ceiling, every verdict case, printing, cleanup, the one-shot and the local plug. `test/claude-args.test.mjs` runs the image's real `claude` with the exact prepared arguments and no credential, so a Claude Code release that rejects one of them fails the image's build.

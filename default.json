@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "anchor-watch's Renovate preset (SPEC-003): proposes only released versions of the components, updates components included by URL and an image input pinned to a mirror, and groups them into one update. Extend it with github>boomshadow/anchor-watch#<version>.",
+  "description": "anchor-watch's Renovate preset (SPEC-003): proposes only released versions of the components and the GitHub Actions, updates components included by URL and an image input pinned to a mirror, and groups them into one update. Extend it with github>boomshadow/anchor-watch#<version>.",
   "customManagers": [
     {
       "customType": "regex",
@@ -48,7 +48,20 @@
       ]
     },
     {
-      "description": "One update for anchor-watch: its components, their URLs and their image input move together",
+      "description": "anchor-watch's GitHub Actions: offer only versions with a GitHub release, which exists only once the release's image has passed its scans and been published, never a tag whose release failed",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchDatasources": [
+        "github-tags"
+      ],
+      "matchPackageNames": [
+        "boomshadow/anchor-watch"
+      ],
+      "overrideDatasource": "github-releases"
+    },
+    {
+      "description": "One update for anchor-watch: its components, its GitHub Actions, their URLs and their image input move together",
       "matchPackageNames": [
         "boomshadow-dev/anchor-watch",
         "boomshadow/anchor-watch"

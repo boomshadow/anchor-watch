@@ -1,7 +1,8 @@
 # anchor-watch
 
 [Anchored Development](https://anchored-dev.org) tooling: drift detection, and generating and checking spec
-and ADR indexes, as one versioned Docker image with GitLab CI/CD components and a local plug.
+and ADR indexes, as one versioned Docker image with GitLab CI/CD components, GitHub Actions and a local
+plug.
 
 ## What's in the image
 
@@ -36,6 +37,7 @@ the tooling ([ADR-001](docs/decisions/ADR-001-one-versioned-product.md)).
 |---|---|
 | A pipeline on gitlab.com | The `drift-check` and `index-check` [CI/CD components](#gitlab-on-gitlabcom) |
 | A pipeline on another GitLab instance | The same components, [by mirror or by URL](#gitlab-on-another-instance) |
+| A GitHub Actions workflow | The `drift-check` and `index-check` [actions](#github-actions) |
 | A developer's machine | [`bin/anchor-watch-local`](#on-a-developers-machine) |
 | Anything else that runs containers | [The image itself](#the-image) |
 
@@ -130,6 +132,72 @@ Renovate does not find these URLs on its own; [the preset](#renovate) does.
 Pull the image with credentials, or through a Dependency Proxy or registry mirror with the `image` input:
 anonymous Docker Hub pulls are [rate-limited](https://docs.docker.com/docker-hub/usage/).
 
+### GitHub Actions
+
+Two Docker actions run the same commands as the components, in the release's image
+([SPEC-003](docs/specs/SPEC-003-integrations.md), [ADR-008](docs/decisions/ADR-008-github-actions.md)):
+
+```yaml
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  anchored-development:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@<a version or commit>
+        with:
+          fetch-depth: 0
+      - uses: boomshadow/anchor-watch/actions/index-check@<version>
+      - uses: boomshadow/anchor-watch/actions/drift-check@<version>
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+```
+
+- **`drift-check`** runs `anchor-watch drift` on a `pull_request` event. It needs a
+  [credential](#authentication) in the step's `env:`, from a secret; `ANTHROPIC_API_KEY` works too.
+- **`fetch-depth: 0` is required.** `drift-check` reads the pull request's base and head commits and
+  their history, and fetches nothing itself, so on `actions/checkout`'s one-commit-deep default it exits
+  2 and says so.
+- **`index-check`** runs `anchor-watch index --check`, needs no credential and runs on any event.
+- **Not supported:** a checkout into a subdirectory (`actions/checkout`'s `path:`); the actions work in
+  the job's workspace. `drift-check` also exits 2 on any event other than `pull_request`, a merge
+  queue's `merge_group` included.
+- **Dependabot's pull requests** get Dependabot secrets, not Actions secrets. Store the credential as a
+  Dependabot secret too, and they are checked like any other change, which is what catches a version
+  bump that leaves a document stating the old value. To skip them instead, give the `drift-check` step
+  `if: github.actor != 'dependabot[bot]'`; without either, it exits 2 on them.
+
+Read these before you use them:
+
+- **This project's own CI is not on GitHub Actions.** Its pipelines run on GitLab, and these actions exist
+  for repositories that do use GitHub Actions. The image's own tests cover what they run; no workflow in
+  this repository runs them.
+- **A pull request from a fork is skipped.** `drift-check` prints why, as a notice, and succeeds without
+  checking: the check never runs a fork's change with the repository's credential. To check one, push
+  the change to a branch in the repository and open the pull request from there. `index-check` runs on
+  forks.
+- **A required `drift-check` passes on a fork's pull request.** The skip is a success, so branch
+  protection that requires the job is satisfied without a check. Bring a fork's change into a branch of
+  the repository, where it is checked, before merging it.
+- **Never turn on "Send secrets to workflows from fork pull requests".** On a private repository with
+  that setting, a fork's pull request runs the fork's own version of the workflow with the repository's
+  secrets, and the skip protects nothing. Never use `drift-check` in such a repository.
+- **Never use them on `pull_request_target`.** That event runs with the repository's secrets on a fork's
+  change; `drift-check` refuses it.
+- **Anyone who can change a workflow can read its secrets.** The credential is as safe as the repository's
+  write access: a branch can add a step that prints or sends it, which the check cannot prevent. Limit who
+  can push, and use a credential for this job alone.
+- **The pin is the release tag.** `@<version>` names the action files of that release, and they name the
+  image of that release by its tag. Both stay put because this repository's release tags cannot be moved
+  or deleted on GitHub (a ruleset) and Docker Hub's release tags are immutable
+  ([ADR-006](docs/decisions/ADR-006-release-model.md)). That rests on this project's settings, which you
+  cannot check from outside. GitHub's general advice is to pin a third-party action by commit; you can,
+  with the commit a release tag points at, never one from `main`, at the cost of updating it yourself,
+  since the preset follows release tags. A branch name is never a pin.
+- **Give the workflow `contents: read`** and nothing more. Neither action writes to the repository or
+  calls GitHub's API.
+
 ### Renovate
 
 This repository ships a [Renovate preset](default.json). Extend it, pinned to a release
@@ -141,8 +209,8 @@ This repository ships a [Renovate preset](default.json). Extend it, pinned to a 
 }
 ```
 
-- It offers `include: component:` versions only once their release exists, never a tag whose release
-  failed.
+- It offers `include: component:` and GitHub Action versions only once their release exists, never a tag
+  whose release failed.
 - It updates remote-include URLs, and an `image` input that names `boomshadow/anchor-watch:<version>`
   under a mirror or proxy prefix.
 - It groups those into one update.
@@ -197,7 +265,7 @@ from 4.2.0 on is published only to Docker Hub.
 navigation aids, and exits 0 for no drift, 1 for drift, and 2 when it reaches no verdict. In CI it works
 out the two commits itself: a GitLab merge request pipeline, a GitLab branch pipeline on a branch other
 than the default (a pull mirror's CI), or a GitHub `pull_request` event. `--base` and `--head` name them
-explicitly.
+explicitly. A GitHub pull request from a fork is skipped, with a notice and exit 0.
 
 It prepares everything the agent needs, runs `claude` with a fixed, read-only tool set and none of the
 repository's or the user's settings, hooks or MCP servers, and judges its structured output. The
@@ -242,7 +310,8 @@ variables for one provider.
 Run `claude setup-token` locally
 ([docs](https://code.claude.com/docs/en/authentication#generate-a-long-lived-token)). It signs in
 through the browser and prints a long-lived token tied to your Claude subscription. Store it as a
-**masked** CI/CD variable named `CLAUDE_CODE_OAUTH_TOKEN`.
+**masked** CI/CD variable named `CLAUDE_CODE_OAUTH_TOKEN`, or on GitHub as a repository secret of that
+name, passed to the `drift-check` step's `env:` ([GitHub Actions](#github-actions)).
 
 Don't mark it **protected**. GitLab exposes protected variables only to pipelines on protected
 branches and tags, and drift detection runs in merge request pipelines from feature branches — a

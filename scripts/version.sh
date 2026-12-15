@@ -28,6 +28,8 @@ set -eu
 
 PLUGS='templates/drift-check.yml|^      default: |$
 templates/index-check.yml|^      default: |$
+actions/drift-check/action.yml|^  image: docker://|$
+actions/index-check/action.yml|^  image: docker://|$
 bin/anchor-watch-local|^IMAGE="\$\{ANCHOR_WATCH_IMAGE:-|\}"$'
 
 IMAGE='docker\.io/boomshadow/anchor-watch'

@@ -1,11 +1,11 @@
 # Publishes the GitHub release for a version tag as a copy of its GitLab release.
 #
 # The GitLab release is created by the tag's pipeline on the mirror, in its last
-# stage -- after the image is pushed to Docker Hub and the security scans pass
-# (release:gitlab in .gitlab-ci.yml). This workflow waits for that release to exist
-# and publishes the same title and description, so the two are identical and the
-# GitHub release, like the GitLab one, never announces an image that was not
-# published or failed its scan.
+# stage -- after the security scans pass and the scanned image is published to
+# Docker Hub (release:gitlab in .gitlab-ci.yml). This workflow waits for that
+# release to exist and publishes the same title and description, so the two are
+# identical and the GitHub release, like the GitLab one, never announces an image
+# that was not published or failed its scan.
 #
 # GitHub's own per-run token creates the release; nothing is stored for it. The
 # GitLab API is read with the mirror trigger token so the polling counts against an

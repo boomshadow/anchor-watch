@@ -81,7 +81,8 @@ it only by copying a newer release from anchored-development.
 - `templates/` — the GitLab CI/CD components `drift-check` and `index-check` (SPEC-003),
   published to the CI/CD Catalog by each release and also usable as remote includes
 - `scripts/version.sh` — rewrites and checks the version literal every plug carries
-  (SPEC-003, ADR-006); its `PLUGS` list is the one place a plug is registered
+  (SPEC-003, ADR-006); it is the one place a plug is registered, in its `PLUGS` list, or
+  in `VERSIONS` for a version with no image around it (the plugin manifest)
 - `default.json` — the Renovate preset consumers extend to update remote includes of the
   components and a pinned plugin marketplace; this repository's own Renovate config is
   `renovate.json`

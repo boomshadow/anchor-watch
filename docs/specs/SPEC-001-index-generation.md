@@ -121,4 +121,5 @@ A directory with no documents gets an index with the header, heading and table h
 
 - ADR-002 — one generator, in the image, using only the language runtime's built-in modules
 - ADR-001 — anchor-watch as one versioned product
-- Tests live in `test/` and follow the naming pattern `*.test.mjs`. They run the command in throwaway repositories: `index.test.mjs` covers the modes, validation, the index format and `--ref`; `frontmatter.test.mjs` covers the frontmatter subset. The Dockerfile's test stage runs them in the built image and checks this repository's own indexes.
+- ADR-008 — the GitHub Actions, and why a GitHub Actions job's own checkout is trusted for git
+- Tests live in `test/` and follow the naming pattern `*.test.mjs`. They run the command in throwaway repositories: `index.test.mjs` covers the modes, validation, the index format, `--ref`, the refusal of a repository owned by another user, and trusting only a GitHub Actions job's own workspace; `frontmatter.test.mjs` covers the frontmatter subset. The Dockerfile's test stage runs them in the built image and checks this repository's own indexes.

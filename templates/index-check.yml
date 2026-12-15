@@ -14,7 +14,7 @@ spec:
       default: test
       description: "The stage the index-check job runs in."
     image:
-      default: docker.io/boomshadow/anchor-watch:5.1.0
+      default: docker.io/boomshadow/anchor-watch:5.1.1
       description: "The anchor-watch image. Point it at a mirror or a Dependency Proxy of the same version; the default names the version this component was released with."
 ---
 index-check:

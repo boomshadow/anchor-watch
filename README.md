@@ -132,14 +132,18 @@ same string.
 
 ## Releasing
 
-Publishing happens **only from a git tag**. A tag pushed to this repository on `main` reaches the
-GitLab mirror where CI runs, and its pipeline builds `linux/amd64,linux/arm64`, pushes `:<tag>` and
-`:latest` to Docker Hub, and scans the published image. Nothing else in the pipeline pushes —
-branches build for validation only.
+Publishing happens **only from a git tag**, and only once the image has passed its scans. A tag
+pushed to this repository on `main` reaches the GitLab mirror where CI runs. Its pipeline builds
+`linux/amd64,linux/arm64` once and pushes the result to the mirror project's own registry as a
+release candidate, then scans that candidate. Only when every security job passes is the candidate
+copied to Docker Hub as `:<tag>` and `:latest` — copied, not rebuilt, so the digest consumers pin is
+the digest that was scanned. Docker Hub therefore only ever holds images that passed. Nothing else in
+the pipeline pushes to Docker Hub, branches build for validation only, and a tag whose scans fail
+publishes nothing: its version is skipped, and the fix ships as the next one.
 
-Once the scans pass, the pipeline creates the GitLab release from `release-notes/<version>.md`, plus
-the image reference pinned by digest, and a GitHub Actions workflow copies it as the GitHub release.
-The two are identical.
+Once the image is published, the pipeline creates the GitLab release from
+`release-notes/<version>.md`, plus the image reference pinned by digest, and a GitHub Actions workflow
+copies it as the GitHub release. The two are identical.
 
 There is no `CHANGELOG.md`. The [releases page](https://github.com/boomshadow/anchor-watch/releases)
 is the changelog, and a tag message carries a one-line summary and a link to its release rather than
@@ -192,8 +196,10 @@ whenever the two `FROM` lines disagree, which is what makes the coupling enforce
 
 ## Security scanning
 
-Every pipeline runs Grype against the lockfile. Release and weekly-schedule pipelines additionally build
-a Syft SBOM of the published image and scan it. High and Critical findings fail the job.
+Every pipeline runs Grype against the lockfile. Release pipelines additionally build a Syft SBOM of the
+release candidate and scan it before it is published; the weekly schedule does the same for the
+published `:latest`. High and Critical findings fail the job, and on a release they stop the image
+from reaching Docker Hub.
 
 Accepted exceptions live in [`.grype.yaml`](.grype.yaml), one entry per CVE with a reachability
 rationale, so a *new* finding in an already-excepted package still fails rather than hiding behind a

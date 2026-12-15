@@ -152,7 +152,7 @@ it only by copying a newer release from anchored-development.
 - **Skills run the plugin's own plug**, as `"${CLAUDE_PLUGIN_ROOT}/bin/anchor-watch-local"`,
   and pre-approve exactly the commands they run in `allowed-tools`. Their frontmatter uses
   only Agent Skills fields (`name`, `description`, `compatibility`, `allowed-tools`, and
-  `license` or `metadata`), so they load outside Claude Code too.
+  `license` and `metadata`), so they load outside Claude Code too.
 - **Never run `drift-check` against this repository from the branch under test.** The
   `component-test` job's child pipeline (`ci/component-test.yml`) includes both
   components at the commit under test, runs `index-check` in the branch's dev image,

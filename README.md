@@ -1,6 +1,7 @@
 # anchor-watch
 
-Pre-built Docker image for running [Anchored Development](https://anchored-dev.org) drift detection in CI pipelines.
+Pre-built Docker image for [Anchored Development](https://anchored-dev.org) tooling: drift detection in CI
+pipelines, and generating and checking spec and ADR indexes.
 
 ## What's in the image
 
@@ -15,6 +16,8 @@ Pre-built Docker image for running [Anchored Development](https://anchored-dev.o
   same file
 - `git`, which drift detection uses to read the commits under review, and `bash` as the image's
   shell
+- the `anchor-watch` command, which generates and checks the spec and ADR indexes (see
+  [Indexes](#indexes)). It uses only Node's built-in modules.
 
 Beyond these and Alpine's base `busybox`, nothing is installed for consuming jobs to call. The
 [Dockerfile](Dockerfile) is the line of truth for the exact contents.
@@ -60,6 +63,30 @@ carries byte-identical copies of those releases under the same version tags, so 
 The 3.1.0 and 4.1.0 tags never had a release and exist only on the GitLab registry. Every release
 from 4.2.0 on is published only to Docker Hub.
 
+### Indexes
+
+`anchor-watch index` generates `docs/specs/INDEX.md` and `docs/decisions/INDEX.md` from the frontmatter
+of each spec and ADR, and `anchor-watch index --check` exits 1 when either is stale. Nothing needs to be
+installed in the repository: no Python, no YAML library, no git. In CI:
+
+```yaml
+index-check:
+  image: docker.io/boomshadow/anchor-watch:<version>@sha256:<digest>
+  script:
+    - anchor-watch index --check
+```
+
+Locally, run it at the root of the repository, as your own user so the indexes it writes belong to you:
+
+```sh
+docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo \
+  docker.io/boomshadow/anchor-watch:<version> anchor-watch index
+```
+
+`anchor-watch index --check --ref <ref>` checks a commit, read from git objects, instead of the working
+tree, so a hook can judge exactly what is pushed. The frontmatter it accepts, the format it writes and its
+exit codes are specified in [SPEC-001](docs/specs/SPEC-001-index-generation.md).
+
 ### Authentication
 
 The image runs Claude Code, which takes its credentials from the job's environment. Set the
@@ -97,9 +124,10 @@ keys. The IAM permissions it needs are listed in
 [Semantic versioning](https://semver.org), without a `v` prefix — the git tag and the image tag are the
 same string.
 
-- **MAJOR** — breaking for consumers: a Node major, a removed tool, a changed `PATH`/entrypoint, or an
-  SDK change that breaks drift-detector scripts
-- **MINOR** — a tool added, or an SDK minor
+- **MAJOR** — breaking for consumers: a Node major, a removed tool, a changed `PATH`/entrypoint, an
+  SDK change that breaks drift-detector scripts, or a breaking change to the `anchor-watch` command or
+  the index format
+- **MINOR** — a tool added, a new `anchor-watch` command or option, or an SDK minor
 - **PATCH** — base image digest refresh, SDK patch, apt security refresh
 
 ## Releasing
@@ -184,8 +212,9 @@ fails the build once one lapses — forcing the exception back into review inste
 docker build --target runtime -t anchor-watch .
 ```
 
-A plain `docker build .` builds the `smoke` stage instead: the same image, then a check that node,
-Claude Code and the Agent SDK all start inside it.
+A plain `docker build .` builds the `test` stage instead: the same image, then a check that node,
+Claude Code, the Agent SDK and `anchor-watch` all start inside it, the test suite, and a check of this
+repository's own spec and ADR indexes. CI builds that stage for both platforms on every branch.
 
 ## License
 

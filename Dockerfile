@@ -111,24 +111,55 @@ RUN ln -s /opt/sdk/node_modules /node_modules \
 
 SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
 
+# The anchor-watch command. It uses only Node's built-in modules, never the
+# Agent SDK, so it runs from any working directory.
+COPY src/ /opt/anchor-watch/src/
+
+# The version `anchor-watch --version` prints. A release build passes its tag
+# (`--build-arg ANCHOR_WATCH_VERSION=<tag>`); any other build prints `dev`. It is
+# declared after every dependency layer, so a new version rebuilds only the
+# small layer below.
+ARG ANCHOR_WATCH_VERSION=dev
+RUN printf '%s\n' "$ANCHOR_WATCH_VERSION" > /opt/anchor-watch/VERSION \
+    && ln -s /opt/anchor-watch/src/cli.mjs /usr/local/bin/anchor-watch
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Stage 3: smoke test. Never published -- releases build `--target runtime`.
 #
 # A missing shared library never fails a build: the copied node binary resolves
 # its libraries only when it starts, so the failure surfaces in a consumer's job
 # instead (4.1.0 shipped without libatomic this way). This stage starts everything
-# a drift-detector job relies on -- node, the Claude Code binary, and the Agent SDK
-# imported from an arbitrary working directory through the /node_modules link --
-# and the build fails if any of it does. CI builds it for every published platform,
-# which on the remote BuildKit runs arm64 under emulation, so both architectures
-# are exercised without a Docker daemon.
-#
-# It is the last stage, so a plain `docker build .` builds it too; build
-# `--target runtime` for the image itself.
+# a drift-detector job relies on -- node, the Claude Code binary, the Agent SDK
+# imported from an arbitrary working directory through the /node_modules link, and
+# the anchor-watch command -- and the build fails if any of it does. CI builds it
+# (through the test stage below) for every published platform, which on the remote
+# BuildKit runs arm64 under emulation, so both architectures are exercised without
+# a Docker daemon.
 # ─────────────────────────────────────────────────────────────────────────────
 FROM runtime AS smoke
 
 WORKDIR /tmp
 RUN node --version \
     && claude --version \
-    && node --input-type=module -e 'const m = await import("@anthropic-ai/claude-agent-sdk"); if (typeof m.query !== "function") throw new Error("Agent SDK query() missing"); console.log("Agent SDK imports")'
+    && node --input-type=module -e 'const m = await import("@anthropic-ai/claude-agent-sdk"); if (typeof m.query !== "function") throw new Error("Agent SDK query() missing"); console.log("Agent SDK imports")' \
+    && anchor-watch --version \
+    && anchor-watch --help > /dev/null
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Stage 4: tests. Never published.
+#
+# Runs the test suite against the anchor-watch command exactly as it ships --
+# the same node, git and source tree, on every published platform -- and then
+# checks this repository's own spec and ADR indexes with it. The tests and the
+# docs are copied into this stage only, so neither reaches the runtime image.
+#
+# It is the last stage, so a plain `docker build .` builds it too; build
+# `--target runtime` for the image itself.
+# ─────────────────────────────────────────────────────────────────────────────
+FROM smoke AS test
+
+COPY test/ /opt/anchor-watch/test/
+COPY docs/ /tmp/repository/docs/
+WORKDIR /tmp/repository
+RUN node --test --test-reporter=spec '/opt/anchor-watch/test/**/*.test.mjs' \
+    && anchor-watch index --check

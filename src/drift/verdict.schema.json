@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "properties": {
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "file": { "type": "string" },
+          "lines": { "type": "string" },
+          "affected_artifact": { "type": "string" },
+          "justification": { "type": "string" },
+          "suggestion": { "type": "string" }
+        },
+        "required": ["file", "affected_artifact", "justification", "suggestion"]
+      }
+    },
+    "summary": { "type": "string" }
+  },
+  "required": ["findings", "summary"]
+}

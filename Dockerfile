@@ -1,14 +1,14 @@
 # Two stages, and the split is the security control rather than a size trick.
 #
-# npm exists only to run `npm ci`. It is never invoked at runtime -- consuming
-# pipelines run `node .claude/agents/scripts/ci-drift-detector.mjs`, and the Agent
-# SDK spawns Claude Code directly without shelling out to a package manager. But
-# npm ships ~144 vendored dependencies of its own inside the node image -- half the
-# SBOM, and the source of most of its Critical/High findings (node-tar,
-# brace-expansion, undici, ip-address). None of them are fixable here: they are not
-# in package-lock.json, and for several no published node base carries the patched
-# version at all. Leaving the builder behind deletes that entire class of finding
-# instead of suppressing it one advisory at a time.
+# npm exists only to run `npm ci`, which installs Claude Code's native binary from
+# the lockfile. It is never invoked at runtime -- the `anchor-watch` command uses
+# only Node's built-in modules, and `claude` is a native binary. But npm ships ~144
+# vendored dependencies of its own inside the node image -- half the SBOM, and the
+# source of most of its Critical/High findings (node-tar, brace-expansion, undici,
+# ip-address). None of them are fixable here: they are not in package-lock.json,
+# and for several no published node base carries the patched version at all.
+# Leaving the builder behind deletes that entire class of finding instead of
+# suppressing it one advisory at a time.
 #
 # Alpine, not Debian. On identical contents Debian slim was measured at 135
 # High/Critical findings against a far smaller count on Alpine, mostly because
@@ -20,14 +20,18 @@
 # ─────────────────────────────────────────────────────────────────────────────
 FROM node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS build
 
-WORKDIR /opt/sdk
+WORKDIR /opt/claude-code
 COPY package.json package-lock.json ./
 
-# NEVER add --omit=optional. Claude Code ships as a platform-specific
-# optionalDependency of the Agent SDK (@anthropic-ai/claude-agent-sdk-linux-*),
-# and it is the binary the SDK actually executes. Omitting optional dependencies
-# produces an image that fails at spawn time with "Native CLI binary not found".
-RUN npm ci
+# NEVER add --omit=optional. The Claude Code binary ships as a platform-specific
+# optionalDependency of @anthropic-ai/claude-code
+# (@anthropic-ai/claude-code-linux-<arch>-musl); omitting optional dependencies
+# produces an image with no `claude` at all.
+#
+# --ignore-scripts: the main package's postinstall only copies that same binary
+# into place, and the image links it directly instead (below). No install script
+# from the registry runs at build time.
+RUN npm ci --ignore-scripts
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Stage 2: runtime. Bare Alpine plus the node binary, which is the pattern the
@@ -89,30 +93,19 @@ RUN apk upgrade --no-cache \
     && adduser -u 1000 -G node -s /bin/sh -D node
 
 COPY --from=build /usr/local/bin/node /usr/local/bin/node
-COPY --from=build /opt/sdk/node_modules /opt/sdk/node_modules
+COPY --from=build /opt/claude-code/node_modules /opt/claude-code/node_modules
 
-# Two symlinks, both pointing into the SDK tree:
-#
-#   /node_modules  -- lets drift-detector scripts resolve the SDK from any cwd
-#                     without a per-run `npm install`.
-#   claude         -- the CLI on PATH. Deliberately a link, not a second copy.
-#                     Installing Claude Code separately (`claude.ai/install.sh`) was
-#                     rejected: it produces a byte-identical duplicate of the binary
-#                     the SDK already vendors, and the SDK never runs it -- the SDK
-#                     resolves its executable through require.resolve on its platform
-#                     package and does not consult PATH at all. Two independently
-#                     pinned copies also drift, leaving `claude --version` disagreeing
-#                     with the binary drift detection actually runs. Linking keeps the
-#                     SDK's copy as the single source of truth, and the lockfile's
-#                     integrity hash as the supply-chain control in place of a
-#                     `curl | bash`.
-RUN ln -s /opt/sdk/node_modules /node_modules \
-    && ln -s /opt/sdk/node_modules/@anthropic-ai/claude-agent-sdk-linux-*/claude /usr/local/bin/claude
+# `claude` on PATH is a link to the platform package's binary, not a copy: the
+# packages stay in place so the SBOM records Claude Code's version, and the
+# lockfile's integrity hash is the supply-chain control in place of a
+# `curl | bash` installer. Exactly one musl platform package is installed per
+# image platform, so the glob names one file.
+RUN ln -s /opt/claude-code/node_modules/@anthropic-ai/claude-code-linux-*-musl/claude /usr/local/bin/claude
 
 SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
 
-# The anchor-watch command. It uses only Node's built-in modules, never the
-# Agent SDK, so it runs from any working directory.
+# The anchor-watch command. It uses only Node's built-in modules, so it runs from
+# any working directory with nothing installed.
 COPY src/ /opt/anchor-watch/src/
 
 # The version `anchor-watch --version` prints. A release build passes its tag
@@ -129,9 +122,8 @@ RUN printf '%s\n' "$ANCHOR_WATCH_VERSION" > /opt/anchor-watch/VERSION \
 # A missing shared library never fails a build: the copied node binary resolves
 # its libraries only when it starts, so the failure surfaces in a consumer's job
 # instead (4.1.0 shipped without libatomic this way). This stage starts everything
-# a drift-detector job relies on -- node, the Claude Code binary, the Agent SDK
-# imported from an arbitrary working directory through the /node_modules link, and
-# the anchor-watch command -- and the build fails if any of it does. CI builds it
+# a drift-detection job relies on -- node, the Claude Code binary and the
+# anchor-watch command -- and the build fails if any of it does. CI builds it
 # (through the test stage below) for every published platform, which on the remote
 # BuildKit runs arm64 under emulation, so both architectures are exercised without
 # a Docker daemon.
@@ -141,7 +133,6 @@ FROM runtime AS smoke
 WORKDIR /tmp
 RUN node --version \
     && claude --version \
-    && node --input-type=module -e 'const m = await import("@anthropic-ai/claude-agent-sdk"); if (typeof m.query !== "function") throw new Error("Agent SDK query() missing"); console.log("Agent SDK imports")' \
     && anchor-watch --version \
     && anchor-watch --help > /dev/null
 
@@ -159,6 +150,7 @@ RUN node --version \
 FROM smoke AS test
 
 COPY test/ /opt/anchor-watch/test/
+COPY bin/ /opt/anchor-watch/bin/
 COPY docs/ /tmp/repository/docs/
 WORKDIR /tmp/repository
 RUN node --test --test-reporter=spec '/opt/anchor-watch/test/**/*.test.mjs' \

@@ -1,12 +1,11 @@
 # AI Tooling instructions
 
 This repo builds and publishes anchor-watch, the Docker image that carries Anchored
-Development tooling. It ships the `anchor-watch` command, which generates and checks spec
-and ADR indexes, and it is the image drift detection CI jobs run in. The image
-pre-installs the Claude Agent SDK so consuming pipelines don't install it on every run.
-Claude Code itself is the official musl binary the SDK vendors as a platform-specific
-optional dependency — it is what the SDK spawns, and it is symlinked onto `PATH` as
-`claude`.
+Development tooling. It ships the `anchor-watch` command, which checks a change for drift
+(`anchor-watch drift`) and generates and checks spec and ADR indexes (`anchor-watch
+index`). Drift detection runs `claude -p`: in CI the image's own Claude Code, the official
+musl binary from `@anthropic-ai/claude-code`'s platform package, symlinked onto `PATH` as
+`claude`; on a developer's machine the developer's own, through `bin/anchor-watch-local`.
 
 The build is two-stage: `npm ci` runs in a `node:<version>-alpine<X.Y>` stage, and the
 runtime is a bare `alpine` of the same release with the `node` binary copied in. npm is
@@ -59,21 +58,31 @@ it only by copying a newer release from anchored-development.
 - `Dockerfile` — the image definition, including the `smoke` and `test` stages that CI
   builds and that are never published
 - `src/` — the `anchor-watch` command, installed in the image as `/opt/anchor-watch` and
-  on `PATH`; `src/cli.mjs` is the entry point
-- `test/` — tests for the command, run by the image's test stage
+  on `PATH`; `src/cli.mjs` is the entry point. `src/drift/` holds the drift check,
+  including the detector's default instructions (`instructions.md`) and the verdict
+  schema (`verdict.schema.json`); `src/index/` holds the index generator
+- `bin/anchor-watch-local` — the local plug: runs anchor-watch commands in the image from
+  a developer's machine, and for `drift` runs the developer's own `claude` between the
+  image's prepare and verdict steps. It runs on the host, so it is not in the image
+- `test/` — tests for the command and the local plug, run by the image's test stage;
+  `test/stubs/` holds stand-ins for `claude` and `docker`, so no test calls a model
 - `docs/` — specs and ADRs
 - `.gitlab-ci.yml` — lint, build, release-on-tag, security scanning, and the GitLab release
 - `.github/workflows/` — the mirror trigger, and the GitHub release copied from the GitLab one
 - `release-notes/<version>.md` — each release's notes, written before the version is tagged
 - `.grype.yaml` — accepted, dated vulnerability exceptions
-- `package.json` / `package-lock.json` — the Agent SDK baked into the image, and with
-  it the Claude Code binary (an SDK platform package, integrity-hashed in the lockfile)
+- `package.json` / `package-lock.json` — `@anthropic-ai/claude-code`, and with it the
+  Claude Code binary (its platform package, integrity-hashed in the lockfile)
 
 ## Working on the `anchor-watch` command
 
-- **Node's built-in modules only.** The command must not import the Agent SDK or any
-  other npm package, so it adds nothing to `package.json` and runs from any working
-  directory.
+- **Node's built-in modules only.** The command must not import any npm package, so it
+  adds nothing to `package.json` and runs from any working directory.
+- **The drift check's isolation lives in its `claude` arguments** (`src/drift/prepare.mjs`,
+  ADR-003), not in the instructions. Changing a tool, an approval or an isolation flag is
+  a deliberate change to ADR-003 and SPEC-002, with tests.
+- **The local plug is glue and stays bash 3.2** (macOS's `/bin/bash`): no logic beyond
+  running the image, then `claude`, then the image again.
 - **Run git with an argument array**, never a shell string, so no ref, path or file
   name is read as shell syntax.
 - **Tests use Node's built-in test runner** and run the command in throwaway
@@ -174,10 +183,11 @@ for a bad release is the next version.
   ecosystem has one: both base images, the build toolchain (the docker CLI image; the
   remote BuildKit is pinned on the runners), scanner images, and npm deps (exact
   versions, lockfile integrity hashes — this covers Claude Code itself, which ships as
-  the Agent SDK's platform package).
-- **Never `--omit=optional` on `npm ci`.** Claude Code is a platform-specific
-  optionalDependency of the Agent SDK; omitting it builds an image that fails at spawn
-  time rather than at build time.
+  `@anthropic-ai/claude-code`'s platform package).
+- **Never `--omit=optional` on `npm ci`.** The Claude Code binary is a platform-specific
+  optionalDependency of `@anthropic-ai/claude-code`; omitting it builds an image with no
+  `claude`. `npm ci` runs with `--ignore-scripts`: the image links the platform binary
+  itself, so no install script from the registry runs at build time.
 - **The one deliberate exception is `apk`.** Alpine removes old package versions from
   its repository as it moves, so version-pinning them breaks builds unpredictably.
   What refreshes them instead is `apk upgrade` at build time plus
@@ -209,6 +219,6 @@ for a bad release is the next version.
   `include: project:` resolves with the permissions of whoever runs the pipeline, so a
   private include would break CI for outside contributors and leak a private path into
   a public file. Keep them inline.
-- Bumping the Agent SDK is not routine: it is a `0.x` package, so a minor bump can
-  break the drift-detector scripts that consumers run inside this image. Smoke-test
-  before releasing, and consider whether it warrants a MAJOR.
+- A Claude Code bump changes the `claude` drift detection runs, and sets the minimum
+  version `bin/anchor-watch-local` accepts from a developer's machine. Check its CLI
+  flags against `src/drift/prepare.mjs` before releasing.

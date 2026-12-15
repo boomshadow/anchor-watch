@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# A stand-in for `docker` in the local plug's tests: `docker run [options]
+# <image> <command...>` runs <command...> directly, in the -w directory, with
+# the -e NAME=VALUE variables set. STUB_IMAGE_CLAUDE_VERSION, when set, is the
+# version the image's claude reports. Every invocation is appended, one argument
+# per line and a blank line after, to STUB_DOCKER_LOG.
+
+if [ -n "${STUB_DOCKER_LOG:-}" ]; then
+    printf '%s\n' "$@" >> "$STUB_DOCKER_LOG"
+    printf '\n' >> "$STUB_DOCKER_LOG"
+fi
+[ "${1:-}" = run ] || { echo "stub docker: only run is supported" >&2; exit 99; }
+# STUB_DOCKER_FAIL makes docker itself fail with that exit code.
+[ -z "${STUB_DOCKER_FAIL:-}" ] || exit "$STUB_DOCKER_FAIL"
+shift
+workdir=
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --rm | --init) shift ;;
+        --network | -u | -v | --mount) shift 2 ;;
+        -w) workdir=$2; shift 2 ;;
+        -e)
+            case "$2" in
+                *=*) export "$2" ;;
+            esac
+            shift 2
+            ;;
+        -*) echo "stub docker: unknown option $1" >&2; exit 99 ;;
+        *) break ;;
+    esac
+done
+shift # the image
+if [ -n "${STUB_IMAGE_CLAUDE_VERSION:-}" ]; then
+    export STUB_CLAUDE_VERSION="$STUB_IMAGE_CLAUDE_VERSION"
+fi
+cd "${workdir:-.}" || exit 99
+exec "$@"

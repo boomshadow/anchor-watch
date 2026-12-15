@@ -163,8 +163,8 @@ lint:base-lockstep:
 # Validate the build on branches. Deliberately does NOT push: only a tag publishes.
 #
 # It builds the Dockerfile's `test` stage for both platforms, which builds the
-# runtime image, starts node, the Claude Code binary, the Agent SDK and the
-# anchor-watch command inside it (the `smoke` stage), runs the test suite, and
+# runtime image, starts node, the Claude Code binary and the anchor-watch
+# command inside it (the `smoke` stage), runs the test suite, and
 # checks this repository's spec and ADR indexes -- arm64 under emulation on the
 # BuildKit host. A missing shared library never fails a build on its own (4.1.0
 # shipped without libatomic that way); this job is what catches it. The output is

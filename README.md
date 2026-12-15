@@ -8,23 +8,21 @@ pipelines, and generating and checking spec and ADR indexes.
 - Alpine base, digest-pinned, with the `node` binary copied from a digest-pinned
   `node:<version>-alpine<X.Y>` build stage on the same Alpine release — the
   [Dockerfile](Dockerfile) is the line of truth for which versions those are
-- [`@anthropic-ai/claude-agent-sdk`](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk),
-  installed at `/opt/sdk` and symlinked to `/node_modules` so drift-detector scripts resolve it
-  without a per-run `npm install`
 - [Claude Code](https://claude.ai) CLI on `PATH` as `claude` — a symlink to the official musl
-  binary the Agent SDK vendors, so the CLI and the binary drift detection actually runs are the
-  same file
+  binary from [`@anthropic-ai/claude-code`](https://www.npmjs.com/package/@anthropic-ai/claude-code)'s
+  platform package, installed at `/opt/claude-code`
 - `git`, which drift detection uses to read the commits under review, and `bash` as the image's
   shell
-- the `anchor-watch` command, which generates and checks the spec and ADR indexes (see
-  [Indexes](#indexes)). It uses only Node's built-in modules.
+- the `anchor-watch` command, which checks a change for drift (see [Drift detection](#drift-detection))
+  and generates and checks the spec and ADR indexes (see [Indexes](#indexes)). It uses only Node's
+  built-in modules.
 
 Beyond these and Alpine's base `busybox`, nothing is installed for consuming jobs to call. The
 [Dockerfile](Dockerfile) is the line of truth for the exact contents.
 
 **No package manager.** `npm`, `npx`, `yarn` and `corepack` exist only in the build stage. They are
-never needed at runtime — consuming pipelines run `node …/ci-drift-detector.mjs`, and the Agent SDK
-spawns Claude Code directly. npm carries ~144 vendored dependencies of its own that nothing here can
+never needed at runtime — the `anchor-watch` command uses only Node's built-in modules, and `claude` is
+a native binary. npm carries ~144 vendored dependencies of its own that nothing here can
 patch — they are not in `package-lock.json` — so keeping it in the build stage is what holds the
 runtime image's Critical/High count at zero.
 
@@ -38,7 +36,7 @@ The image is published to Docker Hub as
 anchor-watch:
   image: docker.io/boomshadow/anchor-watch:<version>@sha256:<digest>
   script:
-    - node .claude/agents/scripts/ci-drift-detector.mjs
+    - anchor-watch drift
 ```
 
 The current version is whatever the [releases page](https://github.com/boomshadow/anchor-watch/releases)
@@ -62,6 +60,32 @@ carries byte-identical copies of those releases under the same version tags, so 
 `docker.io/boomshadow/anchor-watch` by changing only the image name: the tag and digest stay the same.
 The 3.1.0 and 4.1.0 tags never had a release and exist only on the GitLab registry. Every release
 from 4.2.0 on is published only to Docker Hub.
+
+### Drift detection
+
+`anchor-watch drift` checks a change for drift between the code and its specs, ADRs, tests and
+navigation aids, and exits 0 for no drift, 1 for drift, and 2 when it reaches no verdict. In CI it works
+out the two commits itself: a GitLab merge request pipeline, a GitLab branch pipeline on a branch other
+than the default (a pull mirror's CI), or a GitHub `pull_request` event. `--base` and `--head` name them
+explicitly.
+
+It prepares everything the agent needs, runs the image's own `claude` with a fixed, read-only tool set
+and none of the repository's or the user's settings, hooks or MCP servers, and judges its structured
+output. The instructions ship in the image. A repository can add to them, never replace them, with
+`.anchor-watch/instructions.md`, which is read as it is on the base commit, so a change cannot rewrite
+the criteria it is judged by.
+
+On a developer's machine, [`bin/anchor-watch-local`](bin/anchor-watch-local) runs the same check with
+the developer's own `claude` and its login: the image prepares and judges, and only the model call runs
+on the host.
+
+```sh
+bin/anchor-watch-local drift                         # this branch, from where it left origin's default branch
+bin/anchor-watch-local drift --base main --head HEAD
+```
+
+The commands, how the commits are chosen, the verdict and the isolation are specified in
+[SPEC-002](docs/specs/SPEC-002-drift-check.md).
 
 ### Indexes
 
@@ -124,11 +148,12 @@ keys. The IAM permissions it needs are listed in
 [Semantic versioning](https://semver.org), without a `v` prefix — the git tag and the image tag are the
 same string.
 
-- **MAJOR** — breaking for consumers: a Node major, a removed tool, a changed `PATH`/entrypoint, an
-  SDK change that breaks drift-detector scripts, or a breaking change to the `anchor-watch` command or
-  the index format
-- **MINOR** — a tool added, a new `anchor-watch` command or option, or an SDK minor
-- **PATCH** — base image digest refresh, SDK patch, apt security refresh
+- **MAJOR** — breaking for consumers: a Node major, a removed tool, a changed `PATH`/entrypoint, or a
+  breaking change to the `anchor-watch` command, its exit codes, the drift verdict format or the index
+  format
+- **MINOR** — a tool added, a new `anchor-watch` command or option, or a change to the drift detector's
+  default instructions
+- **PATCH** — base image digest refresh, a Claude Code bump, an `apk` security refresh
 
 ## Releasing
 
@@ -166,7 +191,7 @@ nothing except the manifest digest, which is precisely what breaks downstream pi
 |---|---|---|
 | Base images (runtime `alpine`, build `node`) | digest | Renovate |
 | npm dependencies | exact version + lockfile integrity hashes | Renovate |
-| Claude Code CLI | via the Agent SDK's platform package — exact version + lockfile integrity hash | Renovate |
+| Claude Code CLI | `@anthropic-ai/claude-code` and its platform package — exact version + lockfile integrity hash | Renovate |
 | Build toolchain (docker CLI image; BuildKit is pinned on the CI runners) | digest | Renovate |
 | Scanner images (Syft, Grype) | digest | Renovate |
 | `apk` packages | **unpinned, deliberately** | `apk upgrade` on every build, uncached |
@@ -213,7 +238,7 @@ docker build --target runtime -t anchor-watch .
 ```
 
 A plain `docker build .` builds the `test` stage instead: the same image, then a check that node,
-Claude Code, the Agent SDK and `anchor-watch` all start inside it, the test suite, and a check of this
+Claude Code and `anchor-watch` all start inside it, the test suite, and a check of this
 repository's own spec and ADR indexes. CI builds that stage for both platforms on every branch.
 
 ## License

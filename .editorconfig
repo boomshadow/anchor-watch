@@ -21,3 +21,8 @@ indent_style = space
 [*.{md,sh,bash}]
 indent_size = 4
 indent_style = space
+
+# Scripts with no extension: the local plug and the test stubs.
+[{bin/*,test/stubs/*}]
+indent_size = 4
+indent_style = space

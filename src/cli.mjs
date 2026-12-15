@@ -9,11 +9,23 @@
  */
 
 import { readFileSync } from "node:fs";
+import { GitError } from "./git.mjs";
 import { runIndex } from "./index/generate.mjs";
+import { prepare } from "./drift/prepare.mjs";
+import { DriftError } from "./drift/range.mjs";
+import { runDrift } from "./drift/run.mjs";
+import { verdict } from "./drift/verdict.mjs";
 
 const USAGE = `Usage: anchor-watch <command> [options]
 
 Commands:
+  drift [--base <rev> --head <rev>]
+                            Check the change for drift: prepare, run claude, judge
+  drift prepare [--base <rev> --head <rev>] [--run-dir <dir>]
+                            Write everything claude needs for a check to a run
+                            directory, and print its path
+  drift verdict --run-dir <dir>
+                            Judge claude's output for a run, then remove the run
   index                     Regenerate docs/specs/INDEX.md and docs/decisions/INDEX.md
                             from spec and ADR frontmatter
   index --check             Exit 1 when either index is stale; write nothing
@@ -24,6 +36,29 @@ Options:
   --help                    Print this help
 
 Run anchor-watch at the root of the repository.`;
+
+const DRIFT_USAGE = `Usage: anchor-watch drift [--base <rev> --head <rev>] [--run-dir <dir>]
+       anchor-watch drift prepare [--base <rev> --head <rev>] [--run-dir <dir>]
+       anchor-watch drift verdict --run-dir <dir>
+
+  drift           Prepare a run, run claude in it, and judge the output (CI)
+  drift prepare   Write the prompt, instructions, verdict schema, claude
+                  arguments and a checkout of the head commit to a run
+                  directory, and print the directory's path
+  drift verdict   Judge claude's output (claude-output.json in the run
+                  directory), print the findings, and remove the run
+
+  --base, --head  The two commits to compare, both or neither. Without them,
+                  the commits come from the CI environment (a GitLab merge
+                  request or branch pipeline, a GitHub pull_request event) or,
+                  outside CI, from where HEAD left the remote's default branch
+  --run-dir       The run directory, empty or not yet created (prepare), or
+                  the run to judge (verdict)
+
+Environment: ANCHOR_WATCH_MODEL selects the model claude uses.
+
+Exit codes: 0 no drift, 1 drift found, 2 no verdict (the commits cannot be
+determined, claude failed or was denied a tool call, or bad usage).`;
 
 const INDEX_USAGE = `Usage: anchor-watch index [--check [--ref <ref>]]
 
@@ -76,6 +111,56 @@ function index(args) {
   return runIndex({ root: process.cwd(), check, ref });
 }
 
+// Reads --base, --head and --run-dir. Returns the options, or a usage message.
+function driftOptions(args, allowed) {
+  const options = {};
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    const match = /^--(base|head|run-dir)(?:=(.*))?$/.exec(arg);
+    if (match === null || !allowed.includes(match[1])) return { problem: `unknown option for drift: ${arg}` };
+    const key = match[1] === "run-dir" ? "runDir" : match[1];
+    if (options[key] !== undefined) return { problem: `--${match[1]} is given more than once` };
+    const value = match[2] ?? args[++i];
+    if (value === undefined || value === "" || value.startsWith("-")) {
+      return { problem: `--${match[1]} needs a value` };
+    }
+    options[key] = value;
+  }
+  return { options };
+}
+
+function drift(args) {
+  const [sub, ...rest] = args;
+  if (sub === "--help" || sub === "-h" || rest.includes("--help") || rest.includes("-h")) {
+    console.log(DRIFT_USAGE);
+    return 0;
+  }
+  try {
+    if (sub === "verdict") {
+      const { options, problem } = driftOptions(rest, ["run-dir"]);
+      if (problem) return usageError(problem, DRIFT_USAGE);
+      if (options.runDir === undefined) return usageError("drift verdict needs --run-dir", DRIFT_USAGE);
+      return verdict({ runDir: options.runDir });
+    }
+    if (sub === "prepare") {
+      const { options, problem } = driftOptions(rest, ["base", "head", "run-dir"]);
+      if (problem) return usageError(problem, DRIFT_USAGE);
+      const prepared = prepare({ cwd: process.cwd(), env: process.env, ...options });
+      console.log(prepared.runDir);
+      return 0;
+    }
+    const { options, problem } = driftOptions(args, ["base", "head", "run-dir"]);
+    if (problem) return usageError(problem, DRIFT_USAGE);
+    return runDrift({ cwd: process.cwd(), env: process.env, ...options });
+  } catch (error) {
+    if (error instanceof DriftError || error instanceof GitError) {
+      console.error(`anchor-watch drift: ${error.message}`);
+      return 2;
+    }
+    throw error;
+  }
+}
+
 function main(args) {
   const [command, ...rest] = args;
   if (command === undefined) return usageError("no command given", USAGE);
@@ -89,6 +174,7 @@ function main(args) {
     return 0;
   }
   if (command === "index") return index(rest);
+  if (command === "drift") return drift(rest);
   return usageError(`unknown command: ${command}`, USAGE);
 }
 

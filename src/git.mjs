@@ -1,6 +1,10 @@
 /**
  * Runs git with an argument array, never through a shell, so no ref, path or
  * file name can be read as shell syntax.
+ *
+ * Every call turns off core.fsmonitor: a repository's local configuration can
+ * name an fsmonitor program, which git runs whenever it reads the index, and
+ * nothing anchor-watch does may run a program the repository names.
  */
 
 import { spawnSync } from "node:child_process";
@@ -8,15 +12,16 @@ import { spawnSync } from "node:child_process";
 export class GitError extends Error {}
 
 /**
- * Runs `git -C <cwd> <args...>` and returns stdout as a Buffer.
+ * Runs `git -C <cwd> <args...>` and returns stdout as a Buffer. `env` adds to
+ * the environment.
  * Throws GitError with git's own message when git exits non-zero, unless
  * `allowFailure` is set, in which case it returns null instead.
  */
-export function git(cwd, args, { allowFailure = false } = {}) {
-  const result = spawnSync("git", ["-C", cwd, ...args], {
+export function git(cwd, args, { allowFailure = false, env = {} } = {}) {
+  const result = spawnSync("git", ["-C", cwd, "-c", "core.fsmonitor=false", ...args], {
     encoding: "buffer",
     maxBuffer: 512 * 1024 * 1024,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...env },
   });
   if (result.error) {
     throw new GitError(`cannot run git: ${result.error.message}`);

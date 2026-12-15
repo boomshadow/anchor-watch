@@ -144,7 +144,7 @@ So no hook, MCP server, plugin beyond Claude Code's built-in ones, settings file
 
 Everything printed from the output is made safe for a terminal or a CI log first: C0 control characters other than tab and newline (escape and a lone carriage return among them), DEL, C1 control characters and bidirectional overrides are shown as `\uXXXX` escapes.
 
-In GitHub Actions (`GITHUB_ACTIONS` is `true`), a line of output that starts with `::` is a workflow command, and text from the output can hold one, since newlines are kept. There, everything the verdict prints for a run, findings, denials, the summary and `claude`'s own text alike, sits between `::stop-commands::<token>` and `::<token>::`, which turn workflow commands off and back on around it. The token is 32 hexadecimal characters, drawn at random for each run.
+In GitHub Actions (`GITHUB_ACTIONS` is `true`), a line of output that starts with `::` is a workflow command, and text from the output can hold one, since newlines are kept. There, everything the verdict prints for a run, findings, denials, the summary and `claude`'s own text alike, sits between `::stop-commands::<token>` and `::<token>::`, which turn workflow commands off and back on around it. The token is 32 hexadecimal characters, drawn at random for each run. GitHub reads workflow commands from standard error too, and the two streams can reach the log in either order, so in GitHub Actions the verdict prints everything, errors included, on standard output, between the markers.
 
 A directory without a run's `meta.json` is refused with exit 2 and left untouched.
 

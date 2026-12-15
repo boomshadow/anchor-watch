@@ -763,6 +763,21 @@ describe("pull requests from forks", () => {
     }
   });
 
+  test("in GitHub Actions claude's own error text is printed inside the stop-commands block, on standard output", () => {
+    const { repo, base, head } = changeRepo();
+    const canned = join(tempDir(), "out.json");
+    writeFileSync(canned, JSON.stringify({ type: "result", subtype: "success", is_error: true, result: "API failed\n::error::x", permission_denials: [] }));
+    const env = driftEnv({ ...pullRequestEvent({ base, head }, "owner/repo"), STUB_CLAUDE_OUTPUT: canned });
+    const result = runCli(repo, env, "drift");
+    assert.equal(result.code, 2);
+    assert.doesNotMatch(result.stderr, /::error::x/);
+    const lines = result.stdout.split("\n");
+    const start = lines.findIndex((l) => /^::stop-commands::[0-9a-f]{32}$/.test(l));
+    const end = lines.indexOf(`::${lines[start]?.slice("::stop-commands::".length)}::`);
+    const at = lines.indexOf("::error::x");
+    assert.ok(start >= 0 && at > start && at < end, result.stdout);
+  });
+
   test("each run draws a new stop-commands token", () => {
     const { repo, base, head } = changeRepo();
     const env = driftEnv({ ...pullRequestEvent({ base, head }, "owner/repo") });

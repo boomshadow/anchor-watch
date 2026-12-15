@@ -197,7 +197,10 @@ function judge(runDir, meta, out, err) {
  * command, and a finding, a denial or claude's own text can hold such a line:
  * printable() keeps newlines. So everything judge prints there sits between
  * `::stop-commands::<token>` and `::<token>::`, with a token drawn fresh for
- * each run, which turns command processing off and back on around it.
+ * each run, which turns command processing off and back on around it. GitHub
+ * reads commands from both standard output and standard error, and the two
+ * streams can reach the log in either order, so there everything judge prints
+ * goes to standard output, where the markers are, and stays between them.
  */
 export function verdict({ runDir, out = console.log, err = console.error, env = process.env }) {
   const meta = readMeta(runDir);
@@ -208,7 +211,7 @@ export function verdict({ runDir, out = console.log, err = console.error, env = 
   const token = env.GITHUB_ACTIONS === "true" ? randomBytes(16).toString("hex") : null;
   if (token !== null) out(`::stop-commands::${token}`);
   try {
-    return judge(runDir, meta, out, err);
+    return judge(runDir, meta, out, token === null ? err : out);
   } finally {
     if (token !== null) out(`::${token}::`);
     cleanup(runDir);

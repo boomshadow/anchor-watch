@@ -329,15 +329,9 @@ for (const [name, args] of [
   });
 }
 
-test("actions/drift-check/action.yml marks only the job's own workspace safe for git, in git's command scope", () => {
-  const text = readFileSync(join(ROOT, "actions", "drift-check", "action.yml"), "utf-8");
-  const env = text.slice(text.indexOf("\n  env:\n"));
-  assert.match(env, /^ {4}GIT_CONFIG_COUNT: "1"$/m);
-  assert.match(env, /^ {4}GIT_CONFIG_KEY_0: safe\.directory$/m);
-  assert.match(env, /^ {4}GIT_CONFIG_VALUE_0: \/github\/workspace$/m);
-});
-
-test("actions/index-check/action.yml sets no environment: it reads the working tree and needs no git", () => {
-  const text = readFileSync(join(ROOT, "actions", "index-check", "action.yml"), "utf-8");
-  assert.doesNotMatch(text, /^ {2}env:/m);
-});
+for (const name of ["drift-check", "index-check"]) {
+  test(`actions/${name}/action.yml sets no environment: what the image does is the image's`, () => {
+    const text = readFileSync(join(ROOT, "actions", name, "action.yml"), "utf-8");
+    assert.doesNotMatch(text, /^ {2}env:/m);
+  });
+}

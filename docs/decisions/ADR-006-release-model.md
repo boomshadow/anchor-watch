@@ -33,7 +33,7 @@ The security scans of a release run against the image the release would publish.
 
 **Published after the scans.** The tag pipeline builds the release image once and pushes it to the project's own GitLab registry as a candidate. The security jobs scan that candidate by digest. Only when all of them pass is it copied, unchanged, to Docker Hub, and the copy is checked to carry the scanned digest. A tag whose preflight or scans fail publishes nothing. It is never re-tagged: its version is gone for good, and the fix ships as the next version.
 
-**Renovate reads releases, not tags.** This repository's Renovate preset, and the central configuration for the maintainer's own repositories, read component versions from GitLab releases and remote-include versions from GitHub releases. A release exists only once its image is published, so Renovate never offers a version whose release failed.
+**Renovate reads releases, not tags.** This repository's Renovate preset, and the central configuration for the maintainer's own repositories, read component versions from GitLab releases, and remote-include and GitHub Action versions from GitHub releases. A release exists only once its image is published, so Renovate never offers a version whose release failed.
 
 **Releases and the Catalog.** Once the image is on Docker Hub, the pipeline creates the GitLab release with the CI `release:` keyword, which is also what publishes the components to the CI/CD Catalog under that version. The GitHub release is a copy of the GitLab one. Both releases are announcements made after the image exists and has passed its scans.
 

@@ -50,5 +50,5 @@ export function runDrift({ cwd, runDir, base, head, env, out = console.log, err 
     }
   }
   // Unconditionally: it judges whatever claude left, and removes the run.
-  return verdict({ runDir: dir, out, err });
+  return verdict({ runDir: dir, out, err, env });
 }

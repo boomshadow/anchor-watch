@@ -1,6 +1,6 @@
 ---
 title: "Integrations"
-description: "Behavioral expectations for the plugs that run anchor-watch where a repository works: the GitLab CI/CD components drift-check (job anchor-watch, anchor-watch drift) and index-check (job index-check, anchor-watch index --check), their stage and image inputs, drift-check's branch_pipelines and skip_renovate inputs, rules (once per change; merge request pipelines only by default), credential and overrides; the GitHub Actions drift-check and index-check, Docker actions running the same commands in pull_request workflows, with a fork's pull request skipped and the job's own checkout marked safe for git; using them from another GitLab instance by mirror or with include: remote and include: cache; the Renovate preset that offers only released versions and updates URLs and image inputs; the version literal every plug carries and scripts/version.sh that keeps it in step with the release tag; and how this repository's own pipeline tests its components. The local plug is specified in SPEC-002."
+description: "Behavioral expectations for the plugs that run anchor-watch where a repository works: the GitLab CI/CD components drift-check (job anchor-watch, anchor-watch drift) and index-check (job index-check, anchor-watch index --check), their stage and image inputs, drift-check's branch_pipelines and skip_renovate inputs, rules (once per change; merge request pipelines only by default), credential and overrides; the GitHub Actions drift-check and index-check, Docker actions running the same commands in pull_request workflows, with fetch-depth: 0 required, a fork's pull request skipped, the job's own checkout trusted for git, Dependabot and required checks; using them from another GitLab instance by mirror or with include: remote and include: cache; the Renovate preset that offers only released versions and updates URLs and image inputs; the version literal every plug carries and scripts/version.sh that keeps it in step with the release tag; and how this repository's own pipeline tests its components. The local plug is specified in SPEC-002."
 status: accepted
 tags: [integrations, plugs, gitlab, ci-components, catalog, include-remote, github-actions, forks, renovate, versioning, release, local-plug]
 ---
@@ -113,7 +113,7 @@ The components use only `spec: inputs`, never component context (`$[[ component.
 
 ## The GitHub Actions
 
-The two directories in `actions/` are GitHub Actions, used as `boomshadow/anchor-watch/actions/<action>@<version>`. Each is a Docker action that runs the anchor-watch image of the release it belongs to, `docker://docker.io/boomshadow/anchor-watch:<version>`, with the same command as the matching component, in the job's workspace (ADR-008).
+The two directories in `actions/` are GitHub Actions, used as `boomshadow/anchor-watch/actions/<action>@<version>`. Each is a Docker action that runs the anchor-watch image of the release it belongs to, `docker://docker.io/boomshadow/anchor-watch:<version>`, with the same command as the matching component, in the job's workspace, and sets nothing else (ADR-008).
 
 | Action | Runs | Needs a credential | On a fork's pull request |
 |---|---|---|---|
@@ -139,11 +139,16 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 ```
 
-- **Events.** `drift-check` checks a `pull_request` event and exits 2 on any other, `pull_request_target` included (SPEC-002, "Choosing the Commits"). `index-check` reads the working tree and runs on any event.
-- **History.** `drift-check` needs the pull request's base and head commits. `fetch-depth: 0` gives the whole history up front. Without it, `actions/checkout` leaves the pull request's merge commit, one commit deep, and `anchor-watch drift` deepens the clone and fetches both commits from `origin` itself, with the credentials `actions/checkout` keeps in the repository's git configuration.
-- **The credential** is `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, from a repository or organization secret, in the step's `env:`. Anyone who can change a workflow in the repository can read the secrets its workflows use; GitHub withholds them from a fork's pull request, which is why `drift-check` skips one rather than fail it.
-- **Git and the workspace.** GitHub runs a Docker action as root over a workspace owned by the runner's user, and git refuses a repository another user owns. `drift-check` sets, in its container only, git's `safe.directory` to `/github/workspace`, where GitHub mounts the job's own checkout, through `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0` and `GIT_CONFIG_VALUE_0` (git's command scope, which `safe.directory` honours). Nothing else is marked safe. `index-check` runs no git and sets nothing.
-- **Pinning.** Each action is used at a release tag, which names the action files and, through them, the image of that release. Release tags are immutable on GitHub and on Docker Hub (ADR-006).
+- **`fetch-depth: 0` is required** for `drift-check`. It reads the pull request's base and head commits and their history, and fetches nothing itself: in a shallow checkout, `actions/checkout`'s default, it exits 2 and says so. `index-check` reads the working tree and needs no history.
+- **The checkout is the workspace.** Both actions run in the job's workspace, `GITHUB_WORKSPACE`. A repository checked out into a subdirectory, with `actions/checkout`'s `path:`, is not supported.
+- **Events.** `drift-check` checks a `pull_request` event and exits 2 on any other, `pull_request_target` and a merge queue's `merge_group` included (SPEC-002, "Choosing the Commits"). `index-check` runs on any event.
+- **The credential** is `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, from a repository or organization secret, in the step's `env:`. Anyone who can change a workflow in the repository can read the secrets its workflows use.
+- **Forks.** GitHub runs a fork's pull request without the repository's secrets, unless a private repository is set to send them to workflows from fork pull requests. With that setting on, the fork's own version of the workflow runs with the secrets, and the skip protects nothing: never use `drift-check` in a repository with that setting on.
+- **Dependabot.** Dependabot's pull requests come from the repository itself but get Dependabot secrets, not Actions secrets. Storing the credential as a Dependabot secret of the same name checks them, which is what catches a version bump that leaves a document stating the old value. Without it, `drift-check` has no credential on those pull requests and exits 2; to skip them instead, give the step `if: github.actor != 'dependabot[bot]'`.
+- **Required checks.** A skipped fork's pull request succeeds, so a branch protection rule that requires the `drift-check` job is satisfied without a check having run. Before merging a fork's change, a maintainer brings it into a branch of the repository, where it is checked.
+- **Git and the workspace.** GitHub runs a Docker action as root over a workspace owned by the runner's user, and git refuses a repository another user owns. The image trusts that one directory, the job's own checkout, and nothing else (SPEC-001; ADR-008). The actions set no environment, so nothing in a workflow's own environment changes that.
+- **Workflow commands.** `drift-check`'s verdict is printed between stop-commands markers, so text in a finding cannot run a workflow command (SPEC-002, "The Verdict").
+- **Pinning.** Each action is used at a release tag, which names the action files and, through them, the image of that release. Release tags are immutable on GitHub and on Docker Hub (ADR-006). A pin by commit names the commit a release tag points at, never a branch's.
 
 ## The Renovate Preset
 
@@ -173,7 +178,7 @@ Each plug is listed with the line that uses its literal: a template's `image` de
 
 No other tracked file may carry a literal, so prose names a version as `<version>` and a release changes only the plugs. `release-notes/` records past versions and `test/` builds its own, so neither is scanned.
 
-Between releases the plugs name the last release, whose notes exist. A release pull request sets the new version, and its checks fail until it adds that version's notes.
+Between releases the plugs name the last release, whose notes exist. A release pull request sets the new version, and its checks fail until it adds that version's notes. This repository's own Renovate configuration leaves the actions' image lines alone: they are version literals, moved only by `scripts/version.sh`, and a digest pin there would fail its check.
 
 This repository's pipeline runs `check` on every branch, and `check --tag` as the first job of every tag pipeline, ahead of any build. A tag the plugs do not name, or a tag without release notes, builds, scans and publishes nothing.
 
@@ -188,7 +193,7 @@ The branch's own templates are tested in a child pipeline, `ci/component-test.ym
 - ADR-001 — one versioned product, delivered through thin plugs
 - ADR-006 — the release model: one version, tag pins, publishing
 - ADR-007 — this repository's changes are checked by its last release
-- ADR-008 — the GitHub Actions: Docker actions, forks skipped, the job's own checkout marked safe for git
+- ADR-008 — the GitHub Actions: Docker actions, forks skipped, nothing fetched, the job's own checkout trusted for git
 - SPEC-001 — `anchor-watch index`, which `index-check` runs
 - SPEC-002 — `anchor-watch drift`, which `drift-check` runs, and the local plug
-- Tests live in `test/version.test.mjs`: `scripts/version.sh` (check, check --tag, set, usage, the line in use, tracked files only, release notes), and the shipped plugs: one version across them, each template's shape (inputs, a single job, no component context or input functions, no credential input) and rules (never scheduled; once per change, with an open merge request in its merge request pipeline), and each action's shape (a Docker action running the release's image with the component's command, no inputs, `drift-check` alone marking the workspace safe for git). `test/drift.test.mjs` covers the fork skip and the GitHub fetch. The `component-test` job's child pipeline runs the branch's `index-check` against this repository.
+- Tests live in `test/version.test.mjs`: `scripts/version.sh` (check, check --tag, set, usage, the line in use, tracked files only, release notes), and the shipped plugs: one version across them, each template's shape (inputs, a single job, no component context or input functions, no credential input) and rules (never scheduled; once per change, with an open merge request in its merge request pipeline), and each action's shape (a Docker action running the release's image with the component's command, no inputs, no environment). `test/drift.test.mjs` covers the fork skip, the refusal of a shallow GitHub checkout and the stop-commands markers; `test/index.test.mjs` covers trusting only the GitHub job's own workspace. The `component-test` job's child pipeline runs the branch's `index-check` against this repository.

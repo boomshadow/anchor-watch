@@ -11,6 +11,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -200,13 +201,10 @@ describe("choosing the commits", () => {
     assert.throws(() => determineRange(repo, {}, env), /no pull_request base and head/);
   });
 
-  test("a GitHub pull_request in a shallow checkout of its merge commit fetches the base and head", () => {
-    // What actions/checkout leaves by default for a pull_request event: the
-    // pull request's merge commit, one commit deep, and nothing else. Here the
-    // head has moved on since that merge commit was made, and lives only under
-    // refs/pull/1/head, as a pull request's head does on GitHub: neither the
-    // merge commit's history nor the branches lead to it.
-    const { repo: origin, base } = changeRepo();
+  // What actions/checkout leaves by default for a pull_request event: the pull
+  // request's merge commit, one commit deep. Returns { checkout, event, head }.
+  function shallowPullRequestCheckout() {
+    const { repo: origin, head } = changeRepo();
     git(origin, "checkout", "-q", "main");
     write(origin, "README.md", "later\n");
     commit(origin, "later on main");
@@ -214,26 +212,48 @@ describe("choosing the commits", () => {
     git(origin, "merge", "-q", "--no-ff", "-m", "merge", "change");
     git(origin, "update-ref", "refs/pull/1/merge", rev(origin, "HEAD"));
     git(origin, "reset", "-q", "--hard", tip);
-    git(origin, "checkout", "-q", "change");
-    write(origin, "src/thing.js", "export const thing = () => 3;\n");
-    commit(origin, "push again");
-    const head = rev(origin, "HEAD");
-    git(origin, "update-ref", "refs/pull/1/head", head);
-    git(origin, "checkout", "-q", "main");
-    git(origin, "branch", "-q", "-D", "change");
-    // GitHub serves any commit reachable from its refs by id.
-    git(origin, "config", "uploadpack.allowReachableSHA1InWant", "true");
     const checkout = realpathSync(tempDir());
     git(checkout, "init", "-q");
     git(checkout, "remote", "add", "origin", `file://${origin}`);
     git(checkout, "fetch", "-q", "--depth", "1", "--no-tags", "origin", "+refs/pull/1/merge:refs/remotes/pull/1/merge");
     git(checkout, "checkout", "-q", "--detach", "refs/remotes/pull/1/merge");
-    assert.equal(git(checkout, "rev-parse", "--is-shallow-repository").trim(), "true");
-    assert.throws(() => git(checkout, "cat-file", "-e", `${head}^{commit}`));
     const event = join(tempDir(), "event.json");
-    writeFileSync(event, JSON.stringify({ pull_request: { base: { sha: tip }, head: { sha: head } } }));
+    writeFileSync(event, JSON.stringify({ pull_request: { base: { sha: tip, repo: { full_name: "owner/repo" } }, head: { sha: head, repo: { full_name: "owner/repo" } } } }));
+    return { checkout, event, head };
+  }
+
+  // Every file under .git with its size and modification time.
+  function gitDirState(repo) {
+    const state = [];
+    const walk = (dir) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name);
+        if (entry.isDirectory()) walk(path);
+        else {
+          const st = statSync(path);
+          state.push(`${path} ${st.size} ${st.mtimeMs}`);
+        }
+      }
+    };
+    walk(join(repo, ".git"));
+    return state.sort();
+  }
+
+  test("a GitHub pull_request without its whole history exits 2, says to use fetch-depth: 0, and writes nothing to .git", () => {
+    const { checkout, event } = shallowPullRequestCheckout();
+    const before = gitDirState(checkout);
+    const env = driftEnv({ CI: "true", GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "pull_request", GITHUB_EVENT_PATH: event });
+    const result = runCli(checkout, env, "drift");
+    assert.equal(result.code, 2);
+    assert.match(result.stderr, /not all in this checkout\. Check the repository out with actions\/checkout and fetch-depth: 0/);
+    assert.deepEqual(gitDirState(checkout), before);
+  });
+
+  test("a GitHub pull_request in a shallow clone that holds both commits still exits 2", () => {
+    const { checkout, event, head } = shallowPullRequestCheckout();
+    git(checkout, "fetch", "-q", "--depth", "1", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main", head);
     const env = { CI: "true", GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "pull_request", GITHUB_EVENT_PATH: event };
-    assert.deepEqual(determineRange(checkout, {}, env), { base, head, mode: "github-pull-request" });
+    assert.throws(() => determineRange(checkout, {}, env), /fetch-depth: 0/);
   });
 
   test("an unrecognised CI pipeline exits 2 instead of guessing", () => {
@@ -722,6 +742,39 @@ describe("pull requests from forks", () => {
     const result = runCli(repo, env, "drift", "--base", "main", "--head", "change");
     assert.equal(result.code, 0, result.stderr);
     assert.ok(!existsSync(log));
+  });
+
+  test("in GitHub Actions the verdict's output sits between stop-commands markers, so a finding cannot issue a workflow command", () => {
+    const { repo, base, head } = changeRepo();
+    const canned = join(tempDir(), "out.json");
+    writeFileSync(canned, output({ findings: [{ ...FINDING, justification: "Looks fine\n::error::x" }], summary: "s\n::warning::y" }));
+    const env = driftEnv({ ...pullRequestEvent({ base, head }, "owner/repo"), STUB_CLAUDE_OUTPUT: canned });
+    const result = runCli(repo, env, "drift");
+    assert.equal(result.code, 1, result.stderr);
+    const lines = result.stdout.split("\n");
+    const start = lines.findIndex((l) => /^::stop-commands::[0-9a-f]{32}$/.test(l));
+    assert.ok(start >= 0, result.stdout);
+    const token = lines[start].slice("::stop-commands::".length);
+    const end = lines.indexOf(`::${token}::`);
+    assert.ok(end > start, result.stdout);
+    for (const injected of ["::error::x", "::warning::y"]) {
+      const at = lines.indexOf(injected);
+      assert.ok(at > start && at < end, `${injected} printed outside the stop-commands block`);
+    }
+  });
+
+  test("each run draws a new stop-commands token", () => {
+    const { repo, base, head } = changeRepo();
+    const env = driftEnv({ ...pullRequestEvent({ base, head }, "owner/repo") });
+    const tokens = [runCli(repo, env, "drift"), runCli(repo, env, "drift")].map((r) => /^::stop-commands::([0-9a-f]{32})$/m.exec(r.stdout)?.[1]);
+    assert.ok(tokens[0] && tokens[1] && tokens[0] !== tokens[1]);
+  });
+
+  test("outside GitHub Actions there are no stop-commands markers", () => {
+    const { repo } = changeRepo();
+    const result = runCli(repo, driftEnv(), "drift", "--base", "main", "--head", "change");
+    assert.equal(result.code, 0, result.stderr);
+    assert.doesNotMatch(result.stdout, /::stop-commands::/);
   });
 
   test("the one-shot checks a pull request from the same repository", () => {

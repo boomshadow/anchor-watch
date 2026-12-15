@@ -8,6 +8,7 @@
  * denial fails it whatever it found.
  */
 
+import { randomBytes } from "node:crypto";
 import { readFileSync, rmdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
@@ -189,16 +190,27 @@ function judge(runDir, meta, out, err) {
   return structured.findings.length > 0 ? 1 : 0;
 }
 
-/** Judges a run and removes it. Returns the exit code. */
-export function verdict({ runDir, out = console.log, err = console.error }) {
+/**
+ * Judges a run and removes it. Returns the exit code.
+ *
+ * In GitHub Actions a line of output that starts with `::` is a workflow
+ * command, and a finding, a denial or claude's own text can hold such a line:
+ * printable() keeps newlines. So everything judge prints there sits between
+ * `::stop-commands::<token>` and `::<token>::`, with a token drawn fresh for
+ * each run, which turns command processing off and back on around it.
+ */
+export function verdict({ runDir, out = console.log, err = console.error, env = process.env }) {
   const meta = readMeta(runDir);
   if (meta === null) {
     err(`anchor-watch drift: ${runDir} is not an anchor-watch run directory.`);
     return 2;
   }
+  const token = env.GITHUB_ACTIONS === "true" ? randomBytes(16).toString("hex") : null;
+  if (token !== null) out(`::stop-commands::${token}`);
   try {
     return judge(runDir, meta, out, err);
   } finally {
+    if (token !== null) out(`::${token}::`);
     cleanup(runDir);
   }
 }

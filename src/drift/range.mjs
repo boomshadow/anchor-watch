@@ -9,9 +9,8 @@
  * change on the checked-out branch: from where HEAD left the remote's default
  * branch, to HEAD. Anything else is an error, never a guess.
  *
- * A GitHub pull request from a fork is not checked at all (forkSkip): GitHub
- * gives it no secrets, and the check never runs a fork's change with the
- * repository's credential.
+ * A GitHub pull request from a fork is not checked at all (forkSkip): the
+ * check never runs a fork's change with the repository's credential.
  */
 
 import { readFileSync } from "node:fs";
@@ -68,10 +67,9 @@ function githubPullRequest(env) {
 
 /**
  * Why a check is skipped, or null when it runs. A GitHub pull request whose
- * head is in another repository than its base, a fork, is skipped: GitHub
- * withholds the repository's secrets from it, and the check never runs a
- * fork's change with the repository's credential. A head repository that no
- * longer exists (a deleted fork) counts as a fork.
+ * head is in another repository than its base, a fork, is skipped: the check
+ * never runs a fork's change with the repository's credential. A head
+ * repository that no longer exists (a deleted fork) counts as a fork.
  */
 export function forkSkip(env) {
   const pullRequest = githubPullRequest(env);
@@ -84,9 +82,9 @@ export function forkSkip(env) {
   if (headRepo === baseRepo) return null;
   const from = typeof headRepo === "string" && headRepo !== "" ? headRepo : "a repository that no longer exists";
   return (
-    `Skipped: this pull request comes from a fork (${from}). GitHub gives a fork's pull request none of ` +
-    `${baseRepo}'s secrets, and the drift check never runs a fork's change with the repository's credential. ` +
-    "To check it, push the change to a branch in this repository and open the pull request from there."
+    `Skipped: this pull request comes from a fork (${from}), and the drift check never runs a fork's change ` +
+    `with ${baseRepo}'s credential. To check it, push the change to a branch in this repository and open ` +
+    "the pull request from there."
   );
 }
 
@@ -172,12 +170,16 @@ export function determineRange(root, args, env) {
     if (!OBJECT_ID.test(baseSha ?? "") || !OBJECT_ID.test(headSha ?? "")) {
       throw new DriftError("The GitHub event payload has no pull_request base and head commits.");
     }
-    // actions/checkout fetches only the pull request's merge commit, one
-    // commit deep, unless told otherwise: neither the base nor the head commit
-    // is there. GitHub serves any commit reachable from its refs by id.
-    if (resolveCommit(root, baseSha) === null || resolveCommit(root, headSha) === null) {
-      unshallow(root);
-      git(root, ["fetch", "--quiet", "--no-tags", "origin", baseSha, headSha], { allowFailure: true });
+    // Nothing is fetched: in GitHub Actions the checkout's .git belongs to the
+    // runner's user, and anything this root container wrote there would stay
+    // root-owned after the job (ADR-008). The whole history has to be there
+    // already, which actions/checkout gives with fetch-depth: 0.
+    const shallow = git(root, ["rev-parse", "--is-shallow-repository"]).toString("utf-8").trim() === "true";
+    if (shallow || resolveCommit(root, baseSha) === null || resolveCommit(root, headSha) === null) {
+      throw new DriftError(
+        "The pull request's base and head commits and their history are not all in this checkout. " +
+          "Check the repository out with actions/checkout and fetch-depth: 0.",
+      );
     }
     const head = mustResolve(root, headSha, "the pull request head");
     return { base: mergeBase(root, mustResolve(root, baseSha, "the pull request base"), head), head, mode: "github-pull-request" };

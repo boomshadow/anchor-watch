@@ -155,11 +155,18 @@ jobs:
 ```
 
 - **`drift-check`** runs `anchor-watch drift` on a `pull_request` event. It needs a
-  [credential](#authentication) in the step's `env:`, from a secret; `ANTHROPIC_API_KEY` works too. On any
-  other event it exits 2.
-- **`index-check`** runs `anchor-watch index --check` and needs no credential.
-- **`fetch-depth: 0`** saves a fetch: without it, `drift-check` deepens the clone and fetches the pull
-  request's base and head commits itself.
+  [credential](#authentication) in the step's `env:`, from a secret; `ANTHROPIC_API_KEY` works too.
+- **`fetch-depth: 0` is required.** `drift-check` reads the pull request's base and head commits and
+  their history, and fetches nothing itself, so on `actions/checkout`'s one-commit-deep default it exits
+  2 and says so.
+- **`index-check`** runs `anchor-watch index --check`, needs no credential and runs on any event.
+- **Not supported:** a checkout into a subdirectory (`actions/checkout`'s `path:`); the actions work in
+  the job's workspace. `drift-check` also exits 2 on any event other than `pull_request`, a merge
+  queue's `merge_group` included.
+- **Dependabot's pull requests** get Dependabot secrets, not Actions secrets. Store the credential as a
+  Dependabot secret too, and they are checked like any other change, which is what catches a version
+  bump that leaves a document stating the old value. To skip them instead, give the `drift-check` step
+  `if: github.actor != 'dependabot[bot]'`; without either, it exits 2 on them.
 
 Read these before you use them:
 
@@ -167,9 +174,15 @@ Read these before you use them:
   for repositories that do use GitHub Actions. The image's own tests cover what they run; no workflow in
   this repository runs them.
 - **A pull request from a fork is skipped.** `drift-check` prints why, as a notice, and succeeds without
-  checking: GitHub gives a fork's pull request none of the repository's secrets, and the check never runs
-  a fork's change with the repository's credential. To check one, push the change to a branch in the
-  repository and open the pull request from there. `index-check` runs on forks.
+  checking: the check never runs a fork's change with the repository's credential. To check one, push
+  the change to a branch in the repository and open the pull request from there. `index-check` runs on
+  forks.
+- **A required `drift-check` passes on a fork's pull request.** The skip is a success, so branch
+  protection that requires the job is satisfied without a check. Bring a fork's change into a branch of
+  the repository, where it is checked, before merging it.
+- **Never turn on "Send secrets to workflows from fork pull requests".** On a private repository with
+  that setting, a fork's pull request runs the fork's own version of the workflow with the repository's
+  secrets, and the skip protects nothing. Never use `drift-check` in such a repository.
 - **Never use them on `pull_request_target`.** That event runs with the repository's secrets on a fork's
   change; `drift-check` refuses it.
 - **Anyone who can change a workflow can read its secrets.** The credential is as safe as the repository's
@@ -180,8 +193,8 @@ Read these before you use them:
   or deleted on GitHub (a ruleset) and Docker Hub's release tags are immutable
   ([ADR-006](docs/decisions/ADR-006-release-model.md)). That rests on this project's settings, which you
   cannot check from outside. GitHub's general advice is to pin a third-party action by commit; you can,
-  at the cost of updating the commit yourself, since the preset's rule follows release tags. A branch name
-  is never a pin.
+  with the commit a release tag points at, never one from `main`, at the cost of updating it yourself,
+  since the preset follows release tags. A branch name is never a pin.
 - **Give the workflow `contents: read`** and nothing more. Neither action writes to the repository or
   calls GitHub's API.
 

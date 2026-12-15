@@ -22,10 +22,10 @@ Claude Code installs plugins from marketplaces: a repository holding `.claude-pl
 The skills ship as one Claude Code plugin, `anchored-development`, released with anchor-watch under its version (ADR-001, ADR-006).
 
 - **The repository is the marketplace; the plugin is a subdirectory.** `.claude-plugin/marketplace.json` at the root names the marketplace `anchor-watch` and lists the plugin with the relative source `./plugin`. The plugin is `plugin/`, with its manifest in `plugin/.claude-plugin/plugin.json`, whose `version` is the release version and moves with every other plug (`scripts/version.sh`).
-- **Three skills**, in the Agent Skills format with only that format's frontmatter fields: `spec` and `adr` (the framework's lifecycle and writing conventions, deferring to the repository's own SPEC-000 and `AGENTS.md`), and `drift-check` (runs the drift check exactly as CI does and reconciles safe findings when asked).
+- **Three skills**, in the Agent Skills format so they also load outside Claude Code: `spec` and `adr` (the framework's lifecycle and writing conventions, deferring to the repository's own SPEC-000 and `AGENTS.md`), and `drift-check` (runs the drift check exactly as CI does and reconciles safe findings when asked).
 - **The local plug lives in the plugin.** `plugin/bin/anchor-watch-local` is the plug itself, and `bin/anchor-watch-local` at the root is a relative link to it, so every path that names it keeps working. The plugin is copied whole into the cache with its plug, and the plug carries the release's image version like every other plug.
 - **Skills run the plugin's own plug by its installed path**, `"${CLAUDE_PLUGIN_ROOT}/bin/anchor-watch-local" <command>`, and each skill's `allowed-tools` pre-approves exactly those commands. The plug that runs is the one released with the plugin, even when an older or newer plug is first on the user's `PATH`.
-- **A repository enables the plugin pinned to a release**, in its committed `.claude/settings.json`: an `extraKnownMarketplaces` entry for `anchor-watch` with a `github` source at `ref: <version>`, and `enabledPlugins`. The Renovate preset (`default.json`) updates that `ref` from this repository's GitHub releases, grouped with the components.
+- **A repository enables the plugin pinned to a release**, in its committed `.claude/settings.json` (SPEC-003), and the Renovate preset moves the pin to each new release, grouped with the components.
 
 ### Rejected: skills copied into each repository
 

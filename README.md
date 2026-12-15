@@ -1,7 +1,7 @@
 # anchor-watch
 
-Pre-built Docker image for [Anchored Development](https://anchored-dev.org) tooling: drift detection in CI
-pipelines, and generating and checking spec and ADR indexes.
+[Anchored Development](https://anchored-dev.org) tooling: drift detection, and generating and checking spec
+and ADR indexes, as one versioned Docker image with GitLab CI/CD components and a local plug.
 
 ## What's in the image
 
@@ -28,29 +28,125 @@ runtime image's Critical/High count at zero.
 
 ## Usage
 
-The image is published to Docker Hub as
-[`boomshadow/anchor-watch`](https://hub.docker.com/r/boomshadow/anchor-watch), for `linux/amd64` and
-`linux/arm64`. Pin the version tag **and** the digest:
+anchor-watch is one versioned product. The image does the work, and every integration is a small
+plug that runs it at a pinned version, so a repository carries a version number instead of copies of
+the tooling ([ADR-001](docs/decisions/ADR-001-one-versioned-product.md)).
+
+| Where | Plug |
+|---|---|
+| A pipeline on gitlab.com | The `drift-check` and `index-check` [CI/CD components](#gitlab-on-gitlabcom) |
+| A pipeline on another GitLab instance | The same components, [by mirror or by URL](#gitlab-on-another-instance) |
+| A developer's machine | [`bin/anchor-watch-local`](#on-a-developers-machine) |
+| Anything else that runs containers | [The image itself](#the-image) |
+
+The current version is whatever the [releases page](https://github.com/boomshadow/anchor-watch/releases)
+lists at the top. Every plug of a release names that release's image, so pick one version and use it
+everywhere.
+
+### GitLab on gitlab.com
+
+The components are in the [CI/CD Catalog](https://gitlab.com/explore/catalog/boomshadow-dev/anchor-watch):
+
+```yaml
+include:
+  - component: gitlab.com/boomshadow-dev/anchor-watch/drift-check@<version>
+  - component: gitlab.com/boomshadow-dev/anchor-watch/index-check@<version>
+```
+
+- **`drift-check`** adds the `anchor-watch` job, which runs `anchor-watch drift` on every merge request,
+  and on every branch other than the default branch for a project with no merge requests (a pull mirror).
+  It needs a [credential](#authentication).
+- **`index-check`** adds the `index-check` job, which runs `anchor-watch index --check` on merge requests
+  and every branch, the default branch included. It needs no credential.
+
+Both take two inputs: `stage` (default `test`) and `image` (default: the release's image on Docker Hub).
+Point `image` at a mirror or a Dependency Proxy of the **same version** to avoid Docker Hub's pull limits,
+for example `$CI_DEPENDENCY_PROXY_GROUP_IMAGE_PREFIX/boomshadow/anchor-watch:<version>`.
+
+Anything else is set GitLab's usual way, with a job of the same name after the include
+([docs](https://docs.gitlab.com/ci/yaml/includes/#override-included-configuration-values)):
 
 ```yaml
 anchor-watch:
-  image: docker.io/boomshadow/anchor-watch:<version>@sha256:<digest>
+  allow_failure: true
+```
+
+The components set no `workflow:` rules. If your project runs pipelines for both a merge request and its
+branch, add your own `workflow:` rules to avoid running each job twice
+([docs](https://docs.gitlab.com/ci/yaml/workflow/#switch-between-branch-pipelines-and-merge-request-pipelines)).
+Renovate's `gitlabci` manager updates `include: component:` versions.
+
+### GitLab on another instance
+
+A component can be included with `include: component:` only on the instance that hosts it. On GitLab
+Self-Managed, use one of these.
+
+**Mirror the project** and make the mirror a CI/CD Catalog project. This is
+[GitLab's documented way](https://docs.gitlab.com/ci/components/#use-a-gitlabcom-component-on-gitlab-self-managed)
+to use a GitLab.com component, and then `include: component:` works with your instance's path.
+
+**Include the files by URL**, pinned to a release tag, with
+[`include: cache:`](https://docs.gitlab.com/ci/yaml/#includecache) (GitLab 19.0 and later, up to a day) so
+a pipeline does not depend on GitHub being reachable:
+
+```yaml
+include:
+  - remote: https://raw.githubusercontent.com/boomshadow/anchor-watch/<version>/templates/drift-check.yml
+    cache: 1 day
+  - remote: https://raw.githubusercontent.com/boomshadow/anchor-watch/<version>/templates/index-check.yml
+    cache: 1 day
+```
+
+The same `inputs:` apply ([docs](https://docs.gitlab.com/ci/yaml/#includeinputs)). You can add
+[`integrity:`](https://docs.gitlab.com/ci/yaml/#includeintegrity), a hash of the file, to verify it on
+every run. Renovate cannot recompute that hash, so every update then needs it changed by hand.
+
+Renovate does not find these URLs on its own. Extend this repository's preset, pinned to a release, and
+it proposes new versions as they are released
+([presets](https://docs.renovatebot.com/config-presets/)):
+
+```json
+{
+  "extends": ["github>boomshadow/anchor-watch#<version>"]
+}
+```
+
+Renovate fetches `github>` presets from github.com wherever it runs, so give a Renovate instance outside
+GitHub a github.com token, or it will be rate-limited
+([docs](https://docs.renovatebot.com/getting-started/private-packages/#looking-up-changelogs)).
+
+Pull the image with credentials, or through a Dependency Proxy or registry mirror with the `image` input:
+anonymous Docker Hub pulls are [rate-limited](https://docs.docker.com/docker-hub/usage/).
+
+### On a developer's machine
+
+[`bin/anchor-watch-local`](bin/anchor-watch-local) runs the same drift check with the developer's own
+`claude` and its login: the image prepares the run and judges the result, and only the model call runs on
+the host. It needs Docker and Claude Code, and nothing else.
+
+```sh
+bin/anchor-watch-local drift                         # this branch, from where it left origin's default branch
+bin/anchor-watch-local drift --base main --head HEAD
+bin/anchor-watch-local index                         # regenerate the indexes
+```
+
+It names the image of the release it came from, so take it from the same version as your components.
+[SPEC-002](docs/specs/SPEC-002-drift-check.md) specifies it.
+
+### The image
+
+The image is published to Docker Hub as
+[`boomshadow/anchor-watch`](https://hub.docker.com/r/boomshadow/anchor-watch), for `linux/amd64` and
+`linux/arm64`. Pin the version tag. Release tags are immutable on Docker Hub, so once a version is
+published its tag cannot be moved or deleted, and the tag always names the image that was released.
+Each release lists its digest, for verifying a pull.
+
+```yaml
+anchor-watch:
+  image: docker.io/boomshadow/anchor-watch:<version>
   script:
     - anchor-watch drift
 ```
-
-The current version is whatever the [releases page](https://github.com/boomshadow/anchor-watch/releases)
-lists at the top, and each release lists its pinned reference, digest included. The digest is also
-visible via:
-
-```sh
-docker buildx imagetools inspect docker.io/boomshadow/anchor-watch:<version>
-```
-
-**Pin the tag and the digest.** The tag says which version a pin is, so Renovate can propose the next
-one and a reader can tell what they are running; the digest is the integrity check. Release tags are
-immutable on Docker Hub — once a version is published, its tag cannot be moved or deleted — so neither
-half can change underneath a pin.
 
 `:latest` exists for discovery. Don't reference it from CI.
 
@@ -69,47 +165,37 @@ out the two commits itself: a GitLab merge request pipeline, a GitLab branch pip
 than the default (a pull mirror's CI), or a GitHub `pull_request` event. `--base` and `--head` name them
 explicitly.
 
-It prepares everything the agent needs, runs the image's own `claude` with a fixed, read-only tool set
-and none of the repository's or the user's settings, hooks or MCP servers, and judges its structured
-output. The instructions ship in the image. A repository can add to them, never replace them, with
+It prepares everything the agent needs, runs `claude` with a fixed, read-only tool set and none of the
+repository's or the user's settings, hooks or MCP servers, and judges its structured output. The
+instructions ship in the image. A repository can add to them, never replace them, with
 `.anchor-watch/instructions.md`, which is read as it is on the base commit, so a change cannot rewrite
-the criteria it is judged by.
-
-On a developer's machine, [`bin/anchor-watch-local`](bin/anchor-watch-local) runs the same check with
-the developer's own `claude` and its login: the image prepares and judges, and only the model call runs
-on the host.
-
-```sh
-bin/anchor-watch-local drift                         # this branch, from where it left origin's default branch
-bin/anchor-watch-local drift --base main --head HEAD
-```
-
-The commands, how the commits are chosen, the verdict and the isolation are specified in
-[SPEC-002](docs/specs/SPEC-002-drift-check.md).
+the criteria it is judged by. [SPEC-002](docs/specs/SPEC-002-drift-check.md) specifies how the commits
+are chosen, the verdict and the isolation.
 
 ### Indexes
 
 `anchor-watch index` generates `docs/specs/INDEX.md` and `docs/decisions/INDEX.md` from the frontmatter
 of each spec and ADR, and `anchor-watch index --check` exits 1 when either is stale. Nothing needs to be
-installed in the repository: no Python, no YAML library, no git. In CI:
-
-```yaml
-index-check:
-  image: docker.io/boomshadow/anchor-watch:<version>@sha256:<digest>
-  script:
-    - anchor-watch index --check
-```
-
-Locally, run it at the root of the repository, as your own user so the indexes it writes belong to you:
-
-```sh
-docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo \
-  docker.io/boomshadow/anchor-watch:<version> anchor-watch index
-```
+installed in the repository: no Python, no YAML library, no git.
 
 `anchor-watch index --check --ref <ref>` checks a commit, read from git objects, instead of the working
 tree, so a hook can judge exactly what is pushed. The frontmatter it accepts, the format it writes and its
 exit codes are specified in [SPEC-001](docs/specs/SPEC-001-index-generation.md).
+
+### Moving from a copied runner
+
+A repository that copied the drift detector's runner script, its instructions and the index generators
+moves to the plugs once:
+
+1. Delete the copied runner (`.claude/agents/scripts/ci-drift-detector.mjs`), its gitignore entry for the
+   large-diff directory, and the `anchor-watch` job that ran it.
+2. Keep what your copy of `drift-detector.md` says about this repository: put facts about the repository
+   (its branching model, where its tests live) in `AGENTS.md`, and anything that adds to the detector's
+   rules in `.anchor-watch/instructions.md`. Merge that first: it applies from the base commit. Then delete
+   the copy.
+3. Replace the index validation jobs with the `index-check` component, and regenerate both indexes once
+   with `anchor-watch index`: its first line names the new generator.
+4. Include `drift-check`, and set the [credential](#authentication) as a masked, unprotected variable.
 
 ### Authentication
 
@@ -145,30 +231,34 @@ keys. The IAM permissions it needs are listed in
 
 ## Versioning
 
-[Semantic versioning](https://semver.org), without a `v` prefix — the git tag and the image tag are the
-same string.
+[Semantic versioning](https://semver.org), without a `v` prefix. The git tag, the image tag, the
+components' Catalog version and the version every plug names are the same string
+([ADR-006](docs/decisions/ADR-006-release-model.md)).
 
-- **MAJOR** — breaking for consumers: a Node major, a removed tool, a changed `PATH`/entrypoint, or a
-  breaking change to the `anchor-watch` command, its exit codes, the drift verdict format or the index
-  format
-- **MINOR** — a tool added, a new `anchor-watch` command or option, or a change to the drift detector's
-  default instructions
-- **PATCH** — base image digest refresh, a Claude Code bump, an `apk` security refresh
+- **MAJOR**: anything a consumer must change by hand — a component's inputs or job names, the
+  `anchor-watch` command's options or exit codes, the drift verdict format, the path of
+  `.anchor-watch/instructions.md`, the index format, a Node major, or a tool removed from the image
+- **MINOR**: a new capability, or a change to the drift detector's default instructions
+- **PATCH**: fixes, and base image, Claude Code, dependency and `apk` refreshes
 
 ## Releasing
 
+A release pull request runs `scripts/version.sh set <version>`, which rewrites the version every plug
+names, and adds `release-notes/<version>.md`. Tagging its merge commit releases it.
+
 Publishing happens **only from a git tag**, and only once the image has passed its scans. A tag
-pushed to this repository on `main` reaches the GitLab mirror where CI runs. Its pipeline builds
-`linux/amd64,linux/arm64` once and pushes the result to the mirror project's own registry as a
-release candidate, then scans that candidate. Only when every security job passes is the candidate
-copied to Docker Hub as `:<tag>` and `:latest` — copied, not rebuilt, so the digest consumers pin is
-the digest that was scanned. Docker Hub therefore only ever holds images that passed. Nothing else in
-the pipeline pushes to Docker Hub, branches build for validation only, and a tag whose scans fail
-publishes nothing: its version is skipped, and the fix ships as the next one.
+pushed to this repository on `main` reaches the GitLab mirror where CI runs. The pipeline's first job
+checks that every plug names the tag and that the release has notes; otherwise nothing is built. The
+pipeline then builds `linux/amd64,linux/arm64` once and pushes the result to the mirror project's own
+registry as a release candidate, and scans that candidate. Only when every security job passes is the
+candidate copied to Docker Hub as `:<tag>` and `:latest` — copied, not rebuilt, so the image consumers
+pull is the image that was scanned. Docker Hub therefore only ever holds images that passed. Nothing else
+in the pipeline pushes to Docker Hub, and a tag whose scans fail publishes nothing: its version is
+skipped, and the fix ships as the next one.
 
 Once the image is published, the pipeline creates the GitLab release from
-`release-notes/<version>.md`, plus the image reference pinned by digest, and a GitHub Actions workflow
-copies it as the GitHub release. The two are identical.
+`release-notes/<version>.md`, which also publishes the components to the CI/CD Catalog under that
+version, and a GitHub Actions workflow copies it as the GitHub release. The two are identical.
 
 There is no `CHANGELOG.md`. The [releases page](https://github.com/boomshadow/anchor-watch/releases)
 is the changelog, and a tag message carries a one-line summary and a link to its release rather than
@@ -239,7 +329,9 @@ docker build --target runtime -t anchor-watch .
 
 A plain `docker build .` builds the `test` stage instead: the same image, then a check that node,
 Claude Code and `anchor-watch` all start inside it, the test suite, and a check of this
-repository's own spec and ADR indexes. CI builds that stage for both platforms on every branch.
+repository's own spec and ADR indexes. CI builds that stage for both platforms on every branch, then
+pushes the branch's image to the mirror project's own registry as `dev:<short sha>` and runs this
+repository's `index-check` component in it.
 
 ## License
 

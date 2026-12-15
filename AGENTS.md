@@ -1,11 +1,13 @@
 # AI Tooling instructions
 
 This repo builds and publishes anchor-watch, the Docker image that carries Anchored
-Development tooling. It ships the `anchor-watch` command, which checks a change for drift
-(`anchor-watch drift`) and generates and checks spec and ADR indexes (`anchor-watch
-index`). Drift detection runs `claude -p`: in CI the image's own Claude Code, the official
-musl binary from `@anthropic-ai/claude-code`'s platform package, symlinked onto `PATH` as
-`claude`; on a developer's machine the developer's own, through `bin/anchor-watch-local`.
+Development tooling, and the plugs that run it: the GitLab CI/CD components in
+`templates/` and the local plug `bin/anchor-watch-local`. The image ships the
+`anchor-watch` command, which checks a change for drift (`anchor-watch drift`) and
+generates and checks spec and ADR indexes (`anchor-watch index`). Drift detection runs
+`claude -p`: in CI the image's own Claude Code, the official musl binary from
+`@anthropic-ai/claude-code`'s platform package, symlinked onto `PATH` as `claude`; on a
+developer's machine the developer's own, through `bin/anchor-watch-local`.
 
 The build is two-stage: `npm ci` runs in a `node:<version>-alpine<X.Y>` stage, and the
 runtime is a bare `alpine` of the same release with the `node` binary copied in. npm is
@@ -64,10 +66,18 @@ it only by copying a newer release from anchored-development.
 - `bin/anchor-watch-local` — the local plug: runs anchor-watch commands in the image from
   a developer's machine, and for `drift` runs the developer's own `claude` between the
   image's prepare and verdict steps. It runs on the host, so it is not in the image
-- `test/` — tests for the command and the local plug, run by the image's test stage;
-  `test/stubs/` holds stand-ins for `claude` and `docker`, so no test calls a model
+- `templates/` — the GitLab CI/CD components `drift-check` and `index-check` (SPEC-003),
+  published to the CI/CD Catalog by each release and also usable as remote includes
+- `scripts/version.sh` — rewrites and checks the version literal every plug carries
+  (SPEC-003, ADR-006); its `PLUGS` list is the one place a plug is registered
+- `default.json` — the Renovate preset consumers extend to update remote includes of the
+  components; this repository's own Renovate config is `renovate.json`
+- `test/` — tests for the command, the plugs and `scripts/version.sh`, run by the image's
+  test stage; `test/stubs/` holds stand-ins for `claude` and `docker`, so no test calls a
+  model
 - `docs/` — specs and ADRs
-- `.gitlab-ci.yml` — lint, build, release-on-tag, security scanning, and the GitLab release
+- `.gitlab-ci.yml` — lint, build, the component test, release-on-tag, security scanning,
+  and the GitLab release
 - `.github/workflows/` — the mirror trigger, and the GitHub release copied from the GitLab one
 - `release-notes/<version>.md` — each release's notes, written before the version is tagged
 - `.grype.yaml` — accepted, dated vulnerability exceptions
@@ -104,11 +114,29 @@ it only by copying a newer release from anchored-development.
 - `ARG ANCHOR_WATCH_VERSION` stamps the version `anchor-watch --version` prints. Release
   builds pass the tag; every other build prints `dev`.
 
+## Working on the plugs
+
+- **A plug holds no logic.** The components run one `anchor-watch` command; the local plug
+  is glue. Behaviour belongs in the command.
+- **The components must also work as remote includes on GitLab 19.0**: `spec: inputs` only,
+  never `$[[ component.* ]]` or input functions such as `default()`, one job per template,
+  no `workflow:` or global keywords, and never a credential as an input.
+- **Versions are literals, written by the script.** Every plug names the image as
+  `docker.io/boomshadow/anchor-watch:<version>`; prose writes `<version>`. Don't edit a
+  literal by hand: run `scripts/version.sh set <version>` in the release pull request.
+  `lint:versions` fails a branch where the plugs disagree or another file carries a
+  literal. A new plug goes in the script's `PLUGS` list.
+- **Never run `drift-check` against this repository from the branch under test.** The
+  pipeline includes both components at the commit under test, runs `index-check` in the
+  branch's dev image, and keeps the included `anchor-watch` job off.
+
 ## Release model
 
-Publishing happens **only from a git tag**. Branch pushes build for validation and
-never push. Semver without a `v` prefix; the git tag and the image
-tag are the same string.
+Publishing happens **only from a git tag**. Branch pushes build for validation and never
+publish: the only image a branch pushes is `dev:<short sha>` in the mirror project's own
+registry, a fixture for the component test that the registry's cleanup policy removes.
+Semver without a `v` prefix; the git tag, the image tag, the components' Catalog version
+and the version every plug names are the same string (ADR-006).
 
 A tag pipeline builds the image once and pushes it to the mirror project's own GitLab
 registry as a release candidate (`docker:candidate`). The security stage scans that
@@ -117,10 +145,10 @@ copy it to Docker Hub — registry to registry, never rebuilt, and checked to ca
 scanned digest. Docker Hub only ever holds images that passed their scans. A tag whose
 scans fail publishes nothing; its version is skipped and the fix ships as the next one.
 
-Consumers pin `image:<version>@sha256:<digest>` — tag *and* digest. The tag says which
-version a pin is, which is what lets Renovate propose the next one; the digest is the
-integrity check. Release tags are immutable on Docker Hub, so a published tag can never
-point at a different manifest.
+The tag is the pin. Release tags are immutable on Docker Hub, so a published tag always
+names the image released under it; each release's notes list its digest for verifying a
+pull. The tag pipeline's first job, `release:preflight`, refuses a tag the plugs do not
+name or that has no release notes, before anything is built.
 
 The **GitHub release page is the changelog**, and the tag is a pointer to it. A tag
 message is read one line at a time through `git tag -n`, by someone deciding what to
@@ -138,14 +166,14 @@ is what lets the tag point at one not yet created.
 
 Every version has a GitLab release and a GitHub release with the same title and notes.
 The tag pipeline creates the GitLab one (`release:gitlab`) from
-`release-notes/<version>.md` plus the image reference pinned by digest, and only after
+`release-notes/<version>.md` plus the image reference and its digest, and only after
 its scans pass and the image is published. `.github/workflows/github-release.yml` waits
 for it and copies it to GitHub. Neither is ever created by hand.
 
 ### Cutting a release
 
-1. In the pull request that prepares the release, add `release-notes/<version>.md`. The
-   tag pipeline fails without it.
+1. In the pull request that prepares the release, run `scripts/version.sh set <version>`
+   and add `release-notes/<version>.md`. The tag pipeline refuses a tag without either.
 2. Once it is merged, tag `main` and push the tag to GitHub:
 
    ```bash
@@ -155,9 +183,10 @@ for it and copies it to GitHub. Neither is ever created by hand.
    git push origin <version>
    ```
 
-3. The mirror picks the tag up, and its pipeline builds, scans, publishes and creates
-   the GitLab release; the GitHub release follows. Watch the tag pipeline on the mirror,
-   not the GitHub Actions run.
+3. The mirror picks the tag up, and its pipeline checks, builds, scans, publishes and
+   creates the GitLab release, which also publishes the components to the CI/CD Catalog;
+   the GitHub release follows. Watch the tag pipeline on the mirror, not the GitHub
+   Actions run.
 
 The tag must be annotated, and it must exist before any release does: a release tool
 that is asked for a missing tag invents a lightweight one, with no message.

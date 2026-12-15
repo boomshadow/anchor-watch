@@ -1,0 +1,19 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "anchor-watch's Renovate preset: updates its components included by URL (include: remote) from GitHub. Extend it with github>boomshadow/anchor-watch#<version>. See SPEC-003.",
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "anchor-watch components included with include: remote, pinned to a release tag in the URL",
+      "managerFilePatterns": [
+        "/(^|/)\\.gitlab-ci\\.ya?ml$/",
+        "/(^|/)\\.gitlab/.+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "https://raw\\.githubusercontent\\.com/(?<depName>boomshadow/anchor-watch)/(?<currentValue>\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?)/templates/"
+      ],
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver"
+    }
+  ]
+}

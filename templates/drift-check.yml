@@ -1,0 +1,37 @@
+# anchor-watch drift-check: a GitLab CI/CD component that checks every change
+# for drift between the code and its specs, ADRs, tests and navigation aids
+# (SPEC-003). It runs `anchor-watch drift` in the anchor-watch image.
+#
+# The same file works as `include: component:` on the GitLab instance that
+# hosts it and as `include: remote:` anywhere else, so it uses only
+# `spec: inputs` -- no component context, no input functions, no global
+# keywords.
+#
+# The job needs a Claude credential as a masked CI/CD variable:
+# CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`) or ANTHROPIC_API_KEY.
+# Anything else -- allow_failure, interruptible, tags, needs -- is set by
+# defining a job named `anchor-watch` after the include.
+spec:
+  inputs:
+    stage:
+      default: test
+      description: "The stage the anchor-watch job runs in."
+    image:
+      default: docker.io/boomshadow/anchor-watch:5.0.0
+      description: "The anchor-watch image. Point it at a mirror or a Dependency Proxy of the same version; the default names the version this component was released with."
+---
+anchor-watch:
+  stage: $[[ inputs.stage ]]
+  image: $[[ inputs.image ]]
+  script:
+    - anchor-watch drift
+  # Every change on its way to the default branch: a merge request, or a branch
+  # when the project has no merge requests (a pull mirror of a repository
+  # hosted elsewhere). `anchor-watch drift` works out the two commits from the
+  # pipeline and deepens a shallow clone itself (SPEC-002). A scheduled
+  # pipeline has no change to check.
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH

@@ -56,3 +56,5 @@ The framework repository versions the standard itself, and every change to SPEC-
 
 - [SPEC-001](../specs/SPEC-001-index-generation.md) — the `anchor-watch` command and its index generator
 - [ADR-002](ADR-002-one-index-generator-in-the-image.md) — why the index generator is one JavaScript implementation inside the image
+- [SPEC-003](../specs/SPEC-003-integrations.md) — the plugs: the GitLab components and the version literal each plug carries
+- [ADR-006](ADR-006-release-model.md) — the release model, including the check that every plug names the release tag

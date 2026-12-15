@@ -74,12 +74,17 @@ The prompt carries a `<summarized-files>` block instead: one line per file, with
 
 ### The Ceiling
 
-A check never gives a verdict on a diff the agent cannot read in full. When the diff, after lock files are summarized, is over **250,000 characters**, `prepare` exits 2 with a message that the change is too large to check reliably and should be split, and nothing reaches `claude`.
+A check never gives a verdict on a diff the agent cannot read in full. When the diff, after lock files are summarized, is over **750,000 characters**, `prepare` exits 2 with a message that the change is too large to check reliably and should be split, and nothing reaches `claude`.
 
-The number comes from measurement, with these assumptions:
+The limit is set by where Claude Code compacts a conversation automatically, not by the model's nominal context window. A run that compacts goes on from a summary of what it read, so its verdict covers a summary of the change rather than the change. The number comes from measurement:
 
-- **Characters per token: 3.1.** Measured on diff text with two Claude models, where 60,000 characters of a diff came to about 19,300 tokens on each. So 250,000 characters is about 81,000 tokens, a little more when the agent reads a file, since each line it reads carries a line number.
-- **Context window: 200,000 tokens.** The models measured as the defaults for a CI token and for a developer's login report 1,000,000, but `ANCHOR_WATCH_MODEL`, or another provider, can select a model with 200,000. The ceiling holds for the smallest, which leaves well over half the window for the instructions, SPEC-000, the indexes, the documents the agent opens and its answer, below the point where Claude Code starts compacting a conversation.
+- **Claude Code 2.1.347 with Claude Haiku 5.5**, which reports a 1,000,000-token window, read a diff file page by page with Read. At 795,134 characters it read every line, found every planted drift, and peaked at 306,825 tokens of context without compacting. At 985,184 characters it compacted automatically at 347,839 tokens.
+- **Claude Code 2.1.332 with Claude Sonnet 5.5**, the image's own `claude` with a CI token, also reporting a 1,000,000-token window, checked a 739,929-character diff without compacting and found every planted drift.
+- **Planning assumption: about 2.6 characters of diff per token of context** once the agent reads the diff file, line numbers and the run's other context included. Measured on raw diff text, it is about 3.1.
+
+750,000 is the largest size measured to run without compacting, less about 6% for headroom: longer instructions, more documents opened, or a different compaction point.
+
+The models these runs use by default report a 1,000,000-token window. A model or provider with a smaller window, chosen with `ANCHOR_WATCH_MODEL` or through the environment, holds less: a large change can then fail or compact instead of being refused. That is the choice of whoever selects the model.
 
 ### The Exports
 

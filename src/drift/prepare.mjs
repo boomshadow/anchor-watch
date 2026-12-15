@@ -29,12 +29,11 @@ const ADDITIONS_MAX_BYTES = 64 * 1024;
 export const MAX_INLINE_DIFF = 200_000;
 
 // The most diff, in characters after lock files are summarized, a check reads.
-// Above it prepare refuses, because the model cannot be relied on to read it
-// all: about 81,000 tokens at the measured 3.1 characters per token, which
-// leaves most of a 200,000-token context window, the smallest a run may get,
-// for the instructions, SPEC-000, the indexes, the documents the agent opens
-// and its answer (SPEC-002, "The Ceiling").
-export const MAX_DIFF = 250_000;
+// Above it prepare refuses: a larger diff reaches Claude Code's automatic
+// compaction point before the agent has read it all, and a compacted run judges
+// a summary of the change rather than the change. Measured, not derived from
+// the model's nominal window (SPEC-002, "The Ceiling").
+export const MAX_DIFF = 750_000;
 
 // Generated and lock files, by exact file name at any depth. A change to one
 // is summarized in one line instead of diffed: its content is noise to a drift

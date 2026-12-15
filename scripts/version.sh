@@ -6,12 +6,19 @@
 #   scripts/version.sh check --tag <tag>   ... and that version is <tag>
 #   scripts/version.sh set <version>       rewrite every plug's version, then check
 #
-# A plug is a file consumers run by reference that names the image by version.
-# Each one carries the version as a literal `docker.io/boomshadow/anchor-watch:<version>`
-# on the line that uses it, because a consumer fetches a plug by tag and can look
-# nothing else up. PLUGS lists them, one per line: the path, then the text that
+# A plug is a file consumers run by reference that carries the release version.
+# Most carry it as a literal `docker.io/boomshadow/anchor-watch:<version>` on the
+# line that uses it, because a consumer fetches a plug by tag and can look nothing
+# else up. PLUGS lists those, one per line: the path, then the text that
 # comes before and after the literal on the line in use, as extended regular
 # expressions. A new plug is added here and nowhere else.
+#
+# A plug whose version stands alone, with no image reference around it, is
+# listed in VERSIONS the same way. The Claude Code plugin's manifest is one: its
+# `version` is the version Claude Code installs and caches. The marketplace's
+# entry for the plugin is another: its `ref` pins the plugin to the release tag,
+# so the tag names itself. Their before and after patterns must not contain
+# groups.
 #
 # No other tracked file may carry a literal: prose uses `<version>`, so a
 # release changes only the plugs. Release notes record past versions and test
@@ -30,7 +37,10 @@ PLUGS='templates/drift-check.yml|^      default: |$
 templates/index-check.yml|^      default: |$
 actions/drift-check/action.yml|^  image: docker://|$
 actions/index-check/action.yml|^  image: docker://|$
-bin/anchor-watch-local|^IMAGE="\$\{ANCHOR_WATCH_IMAGE:-|\}"$'
+plugin/bin/anchor-watch-local|^IMAGE="\$\{ANCHOR_WATCH_IMAGE:-|\}"$'
+
+VERSIONS='plugin/.claude-plugin/plugin.json|^  "version": "|",?$
+.claude-plugin/marketplace.json|^        "ref": "|",?$'
 
 IMAGE='docker\.io/boomshadow/anchor-watch'
 # Semantic versions as Docker tags allow them: no `+build` metadata, since a
@@ -58,7 +68,7 @@ has_content() {
 }
 
 is_plug() {
-    printf '%s\n' "$PLUGS" | cut -d'|' -f1 | grep -Fxq -- "$1"
+    printf '%s\n%s\n' "$PLUGS" "$VERSIONS" | cut -d'|' -f1 | grep -Fxq -- "$1"
 }
 
 # Prints each tracked file outside the plugs, release-notes/ and test/ that
@@ -66,7 +76,8 @@ is_plug() {
 stray_literals() {
     git ls-files -z -- . ':!release-notes/' ':!test/' | tr '\0' '\n' | while IFS= read -r file; do
         if is_plug "$file"; then continue; fi
-        if [ -f "$file" ] && grep -Eq "$LITERAL" "$file" 2>/dev/null; then printf '%s\n' "$file"; fi
+        # A link is checked through the plug it points at, not again here.
+        if [ -f "$file" ] && [ ! -L "$file" ] && grep -Eq "$LITERAL" "$file" 2>/dev/null; then printf '%s\n' "$file"; fi
     done
 }
 
@@ -101,6 +112,25 @@ check() {
         fi
     done <<EOF
 $PLUGS
+EOF
+
+    while IFS='|' read -r plug before after; do
+        [ -f "$plug" ] || fail_usage "$plug is listed as a plug but does not exist."
+        in_use=$(sed -nE "s#$before($SEMVER)$after#\\1#p" "$plug")
+        count=$(printf '%s' "$in_use" | grep -c . || true)
+        if [ "$count" -ne 1 ]; then
+            echo "version.sh: $plug must state its version exactly once; found $count." >&2
+            status=1
+            continue
+        fi
+        if [ -z "$seen" ]; then
+            seen="$in_use"
+        elif [ "$in_use" != "$seen" ]; then
+            echo "version.sh: $plug names $in_use, but another plug names $seen." >&2
+            status=1
+        fi
+    done <<EOF
+$VERSIONS
 EOF
 
     strays=$(stray_literals)
@@ -142,15 +172,26 @@ set_version() {
         [ -f "$plug" ] || fail_usage "$plug is listed as a plug but does not exist."
     done <<EOF
 $PLUGS
+$VERSIONS
 EOF
     while IFS='|' read -r plug before after; do
         tmp="$plug.version-tmp"
         sed -E "s#$LITERAL#docker.io/boomshadow/anchor-watch:$version#g" "$plug" > "$tmp"
-        # cat, not mv, so the plug keeps its mode (bin/anchor-watch-local is executable).
+        # cat, not mv, so the plug keeps its mode (the local plug is executable).
         cat "$tmp" > "$plug"
         rm -f "$tmp"
     done <<EOF
 $PLUGS
+EOF
+    while IFS='|' read -r plug before after; do
+        tmp="$plug.version-tmp"
+        # Group 1 is the text before the version, 2 the version's own optional
+        # pre-release part, 3 the text after.
+        sed -E "s#($before)$SEMVER($after)#\\1$version\\3#" "$plug" > "$tmp"
+        cat "$tmp" > "$plug"
+        rm -f "$tmp"
+    done <<EOF
+$VERSIONS
 EOF
     check
 }

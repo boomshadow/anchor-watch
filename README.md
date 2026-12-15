@@ -53,17 +53,33 @@ include:
   - component: gitlab.com/boomshadow-dev/anchor-watch/index-check@<version>
 ```
 
-- **`drift-check`** adds the `anchor-watch` job, which runs `anchor-watch drift`. It runs in the branch
-  pipeline of every branch other than the default until the branch has an open merge request, and from
-  then on in its merge request pipelines, so each change is checked once. A project with no merge
-  requests, such as a pull mirror, runs it in its branch pipelines. It needs a
-  [credential](#authentication).
+- **`drift-check`** adds the `anchor-watch` job, which runs `anchor-watch drift` in merge request
+  pipelines. It needs a [credential](#authentication).
 - **`index-check`** adds the `index-check` job, which runs `anchor-watch index --check` the same way, on
   every branch including the default one. It needs no credential.
 
 Both take two inputs: `stage` (default `test`) and `image` (default: the release's image on Docker Hub).
 Point `image` at a mirror or a Dependency Proxy of the **same version** to avoid Docker Hub's pull limits,
 for example `$CI_DEPENDENCY_PROXY_GROUP_IMAGE_PREFIX/boomshadow/anchor-watch:<version>`.
+
+`drift-check` takes two more, both `false` by default:
+
+- **`branch_pipelines: true`** also runs the drift check in the branch pipeline of every branch other
+  than the default, until the branch has an open merge request; from then on its merge request pipelines
+  run it, so each change is checked once. **A project with no merge requests must set it**, or it gets no
+  drift check at all. That includes a pull mirror of a repository hosted elsewhere, such as a GitHub
+  repository whose CI runs on GitLab:
+
+  ```yaml
+  include:
+    - component: gitlab.com/boomshadow-dev/anchor-watch/drift-check@<version>
+      inputs:
+        branch_pipelines: true
+  ```
+
+- **`skip_renovate: true`** skips Renovate's branches (`renovate/...`), saving a Claude run per Renovate
+  update. Checking them is what catches a version bump that leaves a document stating the old value, so
+  skip them only if that cost matters more.
 
 Anything else is set GitLab's usual way, with a job of the same name after the include
 ([docs](https://docs.gitlab.com/ci/yaml/includes/#override-included-configuration-values)):
@@ -213,7 +229,8 @@ moves to the plugs once:
    the copy.
 3. Replace the index validation jobs with the `index-check` component, and regenerate both indexes once
    with `anchor-watch index`: its first line names the new generator.
-4. Include `drift-check`, and set the [credential](#authentication) as a masked, unprotected variable.
+4. Include `drift-check`, with `branch_pipelines: true` if the project has no merge requests, and set the
+   [credential](#authentication) as a masked, unprotected variable.
 
 ### Authentication
 

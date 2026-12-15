@@ -1,0 +1,59 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "anchor-watch's Renovate preset (SPEC-003): proposes only released versions of the components, updates components included by URL and an image input pinned to a mirror, and groups them into one update. Extend it with github>boomshadow/anchor-watch#<version>.",
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "anchor-watch components included with include: remote, pinned to a release tag in the URL",
+      "managerFilePatterns": [
+        "/(^|/)\\.gitlab-ci[^/]*\\.ya?ml$/",
+        "/(^|/)\\.gitlab/.+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "https://raw\\.githubusercontent\\.com/(?<depName>boomshadow/anchor-watch)/(?<currentValue>\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?)/templates/"
+      ],
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "description": "The image input of an anchor-watch component, pointed at a mirror or a Dependency Proxy: the value of image: inside the include's inputs:",
+      "managerFilePatterns": [
+        "/(^|/)\\.gitlab-ci[^/]*\\.ya?ml$/",
+        "/(^|/)\\.gitlab/.+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "\\n[ \\t]+inputs:[ \\t]*\\n(?:[ \\t]+[^-\\s][^\\n]*\\n)*?[ \\t]+image:[ \\t]*[\"']?(?:[^\\s\"']*/)?boomshadow/anchor-watch:(?<currentValue>\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?)"
+      ],
+      "depNameTemplate": "boomshadow/anchor-watch",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "anchor-watch components included with include: component: offer only versions with a GitLab release, which exists only once the release's image has passed its scans and been published, never a tag whose release failed",
+      "matchManagers": [
+        "gitlabci"
+      ],
+      "matchDatasources": [
+        "gitlab-tags"
+      ],
+      "matchPackageNames": [
+        "boomshadow-dev/anchor-watch"
+      ],
+      "overrideDatasource": "gitlab-releases",
+      "registryUrls": [
+        "https://gitlab.com"
+      ]
+    },
+    {
+      "description": "One update for anchor-watch: its components, their URLs and their image input move together",
+      "matchPackageNames": [
+        "boomshadow-dev/anchor-watch",
+        "boomshadow/anchor-watch"
+      ],
+      "groupName": "anchor-watch"
+    }
+  ]
+}

@@ -671,8 +671,12 @@ describe("the local plug", () => {
 
   test("uses the image named by ANCHOR_WATCH_IMAGE, else the released version", () => {
     const { repo } = changeRepo();
+    // The version the plug names changes with every release (scripts/version.sh),
+    // so it is read from the plug rather than written here.
+    const shipped = readFileSync(PLUG, "utf-8").match(/^IMAGE="\$\{ANCHOR_WATCH_IMAGE:-([^}]+)\}"$/m)[1];
+    assert.match(shipped, /^docker\.io\/boomshadow\/anchor-watch:\d+\.\d+\.\d+/);
     const released = plug(repo, {}, "drift", "--base", "main", "--head", "change");
-    assert.ok(released.calls[0].includes("docker.io/boomshadow/anchor-watch:5.0.0"));
+    assert.ok(released.calls[0].includes(shipped));
     const local = plug(repo, { ANCHOR_WATCH_IMAGE: "anchor-watch:dev" }, "drift", "--base", "main", "--head", "change");
     assert.ok(local.calls[0].includes("anchor-watch:dev"));
   });

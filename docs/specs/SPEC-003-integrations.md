@@ -1,0 +1,140 @@
+---
+title: "Integrations"
+description: "Behavioral expectations for the plugs that run anchor-watch where a repository works: the GitLab CI/CD components drift-check (job anchor-watch, anchor-watch drift) and index-check (job index-check, anchor-watch index --check), their stage and image inputs, rules (once per change), credential and overrides; using them from another GitLab instance by mirror or with include: remote and include: cache; the Renovate preset that offers only released versions and updates URLs and image inputs; the version literal every plug carries and scripts/version.sh that keeps it in step with the release tag; and how this repository's own pipeline tests its components. The local plug is specified in SPEC-002."
+status: accepted
+tags: [integrations, plugs, gitlab, ci-components, catalog, include-remote, renovate, versioning, release, local-plug]
+---
+
+# Integrations
+
+anchor-watch reaches a repository through plugs: small files that run the anchor-watch image at a pinned version, at the right moment, and hold no logic of their own (ADR-001). Each carries the version as a literal, and a release changes all of them together (ADR-006).
+
+| Plug | Where it runs | Specified in |
+|---|---|---|
+| `templates/drift-check.yml` | A GitLab pipeline | this spec |
+| `templates/index-check.yml` | A GitLab pipeline | this spec |
+| `bin/anchor-watch-local` | A developer's machine | SPEC-002, "The Local Plug" |
+
+## The GitLab Components
+
+The two files in `templates/` are GitLab CI/CD components. This repository's GitLab mirror, `gitlab.com/boomshadow-dev/anchor-watch`, is a CI/CD Catalog project, and every release publishes them there under the release's version.
+
+| Component | Job | Runs | Needs a credential |
+|---|---|---|---|
+| `drift-check` | `anchor-watch` | `anchor-watch drift` (SPEC-002) | Yes |
+| `index-check` | `index-check` | `anchor-watch index --check` (SPEC-001) | No |
+
+Each defines exactly one job and nothing else: no `workflow:`, no `default:`, no global keywords. A pipeline can include either one, or both.
+
+### Inputs
+
+| Input | Default | Meaning |
+|---|---|---|
+| `stage` | `test` | The stage the job runs in |
+| `image` | `docker.io/boomshadow/anchor-watch:<version>`, the release the component belongs to | The image the job runs in |
+
+`image` exists for pulling the same version through a mirror or a Dependency Proxy. The job runs the commands of the version the component was released with, so an image of another version can lack them.
+
+A credential is never an input: an input's value is part of the pipeline configuration, which the job log and the project's files show.
+
+### Rules
+
+| Component | Runs in |
+|---|---|
+| `drift-check` | The merge request pipeline of a branch with an open merge request; otherwise the branch pipeline of any branch other than the default |
+| `index-check` | The merge request pipeline of a branch with an open merge request; otherwise the branch pipeline of any branch, the default branch included |
+
+So each job runs once per change: a branch's pipelines run it until a merge request is open, and from then on its merge request pipelines do. A project with no merge requests, such as a pull mirror of a repository hosted elsewhere, runs it in its branch pipelines. Neither runs in a scheduled pipeline or a tag pipeline.
+
+`drift-check` follows every change on its way to the default branch. It does not deepen the clone or fetch the default branch itself; `anchor-watch drift` does that (SPEC-002, "Choosing the Commits").
+
+`index-check` also runs on the default branch because two changes can each carry a fresh index and still leave a stale one once both are merged, and the default branch is where that shows.
+
+A project whose own `workflow:` rules never create merge request pipelines, while it has merge requests open, runs neither job for a branch with an open merge request. Such a project replaces the job's `rules` with an override (below). A component never sets `workflow:` rules.
+
+### Credential
+
+`drift-check` needs one of:
+
+- `CLAUDE_CODE_OAUTH_TOKEN`, a Claude subscription token from `claude setup-token`;
+- `ANTHROPIC_API_KEY`;
+- a cloud provider's variables, such as `CLAUDE_CODE_USE_BEDROCK` with the provider's own credentials.
+
+They are CI/CD variables, masked. They are not protected: GitLab gives protected variables only to protected branches and tags, and the job runs for feature branches. A masked, unprotected variable is still readable by anyone who can push a branch whose CI configuration prints or sends it; GitLab's masked and hidden variables keep it out of the UI, and limiting who can push branches limits who can reach it ([CI/CD variable security](https://docs.gitlab.com/ci/variables/#cicd-variable-security)).
+
+### Overrides
+
+Any other keyword is set the way GitLab merges included configuration: a job of the same name after the include, whose keywords merge into the component's. Hashes merge; a list, such as `rules`, or a scalar replaces the component's.
+
+```yaml
+include:
+  - component: gitlab.com/boomshadow-dev/anchor-watch/drift-check@<version>
+
+anchor-watch:
+  allow_failure: true
+  tags: [docker]
+```
+
+### From Another GitLab Instance
+
+A component can only be included as `include: component:` on the instance that hosts it. Another instance uses the same files in one of two ways:
+
+- **A mirror of this project** on that instance, included as `include: component:` with that instance's project path and a release tag. A component is included by tag, commit or branch without any Catalog release ([component versions](https://docs.gitlab.com/ci/components/#component-versions)); only `~latest` and partial versions need published Catalog versions. The mirror cannot publish to its own Catalog anyway: its tag pipeline needs this project's BuildKit runners and Docker Hub credential. Turn off CI/CD on the mirror so mirrored tags start no pipelines.
+- **`include: remote:`** with the file's URL on GitHub, pinned to a release tag, and `include: cache:` so a pipeline does not depend on GitHub being reachable:
+
+  ```yaml
+  include:
+    - remote: https://raw.githubusercontent.com/boomshadow/anchor-watch/<version>/templates/drift-check.yml
+      cache: 1 day
+      inputs:
+        stage: drift-detection
+  ```
+
+  `integrity:` may also be given, a hash of the file. It verifies the file on every run, and a Renovate update cannot recompute it, so every update needs the hash changed by hand.
+
+The components use only `spec: inputs`, never component context (`$[[ component.* ]]`) or input functions, so they work as remote includes on GitLab 19.0.
+
+## The Renovate Preset
+
+`default.json` is a Renovate preset for repositories that use the components. A repository extends it as `github>boomshadow/anchor-watch#<version>`, and Renovate's preset manager proposes newer versions of that reference from this repository's tags. In `.gitlab-ci*.yml` files and YAML files under `.gitlab/`, it:
+
+- **Offers only released component versions.** Renovate's `gitlabci` manager reads `include: component:` versions from git tags, and a tag exists before its release does: one whose preflight or scans failed stays a tag, with no image. The preset reads this project's component versions from its GitLab releases instead, which exist only once the image is published (ADR-006).
+- **Updates remote includes.** A custom manager finds `https://raw.githubusercontent.com/boomshadow/anchor-watch/<version>/templates/` and proposes newer versions from this repository's GitHub releases, which are copies of the GitLab releases.
+- **Updates the `image` input.** A custom manager finds an `image:` value inside an include's `inputs:` that names `boomshadow/anchor-watch:<version>` under any registry or proxy prefix, and proposes the same versions. A job's own `image:` is left to Renovate's `gitlabci` manager.
+- **Groups them**, so a component, its URL and its image input move in one update.
+
+Renovate looks GitHub releases and `github>` presets up on github.com wherever it runs, so a Renovate instance outside GitHub needs a github.com token for both, or it is rate-limited.
+
+## Version Literals
+
+Every plug names the image as `docker.io/boomshadow/anchor-watch:<version>`, written out as a literal, because a consumer fetches a plug by tag and can look nothing else up. `scripts/version.sh` keeps those literals in step. It lists the plugs in one place, and runs under POSIX `sh`.
+
+| Command | Exit codes |
+|---|---|
+| `scripts/version.sh check` | 0 every plug names the same version, and `release-notes/<that version>.md` holds more than whitespace; 1 otherwise, or when another tracked file carries a literal; 2 usage, a listed plug missing, or no git work tree |
+| `scripts/version.sh check --tag <tag>` | As `check`, and 1 also when the plugs name another version than `<tag>`, or `<tag>` is not a semantic version that can be a Docker tag; an empty `<tag>` is a usage error |
+| `scripts/version.sh set <version>` | Rewrites every plug's literal to `<version>`, keeping each file's mode, then checks, so it exits 1 until the new version's release notes exist; 2 when `<version>` is not a semantic version that can be a Docker tag, and nothing is rewritten |
+
+A semantic version here has no build metadata (`+…`), which a Docker tag cannot hold.
+
+Each plug is listed with the line that uses its literal: a template's `image` default, the local plug's image assignment. That line must carry the version exactly once, and any other literal in the plug, such as one in a comment, must agree with it.
+
+No other tracked file may carry a literal, so prose names a version as `<version>` and a release changes only the plugs. `release-notes/` records past versions and `test/` builds its own, so neither is scanned.
+
+Between releases the plugs name the last release, whose notes exist. A release pull request sets the new version, and its checks fail until it adds that version's notes.
+
+This repository's pipeline runs `check` on every branch, and `check --tag` as the first job of every tag pipeline, ahead of any build. A tag the plugs do not name, or a tag without release notes, builds, scans and publishes nothing.
+
+## Testing the Components Here
+
+This repository's pipeline includes both components at the commit under test, with `$CI_SERVER_FQDN/$CI_PROJECT_PATH/<component>@$CI_COMMIT_SHA`, so a template that does not interpolate fails the pipeline's creation. In branch pipelines, the build pushes the commit's runtime image to the project's own registry as `dev:<short sha>`, and the included `index-check` job runs in that image against this repository's own indexes.
+
+The included `drift-check` job never runs here: a change is never judged by the drift check it changes.
+
+## Related Artifacts
+
+- ADR-001 — one versioned product, delivered through thin plugs
+- ADR-006 — the release model: one version, tag pins, publishing
+- SPEC-001 — `anchor-watch index`, which `index-check` runs
+- SPEC-002 — `anchor-watch drift`, which `drift-check` runs, and the local plug
+- Tests live in `test/version.test.mjs`: `scripts/version.sh` (check, check --tag, set, usage, the line in use, tracked files only, release notes), and the shipped plugs: one version across them, and each template's shape (inputs, a single job, no component context or input functions, no credential input) and rules (never scheduled; once per change, with an open merge request in its merge request pipeline). The pipeline's `component-test` stage runs the included `index-check` against this repository.

@@ -1,0 +1,38 @@
+# anchor-watch index-check: a GitLab CI/CD component that fails when
+# docs/specs/INDEX.md or docs/decisions/INDEX.md is stale (SPEC-003). It runs
+# `anchor-watch index --check` in the anchor-watch image and needs no
+# credential.
+#
+# The same file works as `include: component:` on the GitLab instance that
+# hosts it and as `include: remote:` anywhere else, so it uses only
+# `spec: inputs` -- no component context, no input functions, no global
+# keywords. Anything else is set by defining a job named `index-check` after
+# the include.
+spec:
+  inputs:
+    stage:
+      default: test
+      description: "The stage the index-check job runs in."
+    image:
+      default: docker.io/boomshadow/anchor-watch:4.3.0
+      description: "The anchor-watch image. Point it at a mirror or a Dependency Proxy of the same version; the default names the version this component was released with."
+---
+index-check:
+  stage: $[[ inputs.stage ]]
+  image: $[[ inputs.image ]]
+  script:
+    - anchor-watch index --check
+  # In the merge request pipeline once a merge request is open, and in the
+  # branch pipeline of every other branch, the default branch included: two
+  # changes can each carry a fresh index and still leave a stale one once both
+  # are merged, and the default branch is where that shows. A branch with an
+  # open merge request runs it once, in the merge request pipeline. The check
+  # needs no credential and takes seconds. A scheduled pipeline changes no
+  # document.
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH

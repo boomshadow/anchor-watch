@@ -18,10 +18,16 @@
 # scans, and nothing else ever pushes there. A tag whose scans fail publishes
 # nothing; its version is skipped and the fix ships as the next one.
 #
-# Consumers pin `image:<version>@sha256:<digest>`. Release tags are immutable on
-# Docker Hub (a repository setting, managed in the opentofu repo), so once a version
-# is published its tag-to-digest mapping never changes and a pin can go stale but
-# can never break.
+# The tag is the pin (ADR-006). Release tags are immutable on Docker Hub (a
+# repository setting, managed in the opentofu repo), so once a version is published
+# its tag-to-digest mapping never changes and a pin can go stale but can never
+# break. Every plug -- the components in templates/, bin/anchor-watch-local --
+# names the image by a version literal, and the tag pipeline's first job
+# (release:preflight) refuses a tag those literals do not name.
+#
+# The same release publishes the components in templates/ to the GitLab CI/CD
+# Catalog: this project is a Catalog project, and the release that
+# release:gitlab creates with the `release:` keyword is what publishes a version.
 #
 # Freshness comes from Renovate (base-image digests, npm deps -- which is also how
 # Claude Code itself is versioned), not from rebuilding on a timer. A timed rebuild
@@ -44,9 +50,33 @@ default:
 stages:
   - lint
   - build
+  - component-test
   - security
   - publish
   - release
+
+############################
+# Components under test
+############################
+# This project's own components, included at the commit under test (GitLab's
+# documented way to test a component in its own project). Including them
+# validates their spec and inputs in every pipeline: a template that does not
+# interpolate fails the pipeline's creation.
+#
+# index-check runs against this repository's own indexes in the dev image
+# docker:build pushes for the same commit, so a branch proves the component and
+# the image together before any release names them. drift-check is included
+# and never run here: a change is never judged by the drift check it changes
+# (SPEC-003).
+include:
+  - component: $CI_SERVER_FQDN/$CI_PROJECT_PATH/drift-check@$CI_COMMIT_SHA
+    inputs:
+      stage: component-test
+      image: $CI_REGISTRY_IMAGE/dev:$CI_COMMIT_SHORT_SHA
+  - component: $CI_SERVER_FQDN/$CI_PROJECT_PATH/index-check@$CI_COMMIT_SHA
+    inputs:
+      stage: component-test
+      image: $CI_REGISTRY_IMAGE/dev:$CI_COMMIT_SHORT_SHA
 
 ############################
 # Variables
@@ -135,6 +165,37 @@ lint:base-lockstep:
 
       echo "OK: build stage and runtime are both on Alpine $build_alpine."
 
+# The version checks read tracked files with git, so they run in the docker CLI
+# image the build jobs already pin, which carries git, rather than in a third
+# pinned image.
+.versions:base:
+  stage: lint
+  image: !reference [.docker:base, image]
+
+# Every plug names the image by the same version literal (ADR-006). On a branch
+# the plugs must agree with each other, their version must have release notes,
+# and no other tracked file may carry a literal, so the release pull request
+# that bumps them (scripts/version.sh set) is the only place a version changes,
+# and it cannot pass without the new version's notes.
+lint:versions:
+  extends:
+    - .versions:base
+    - .rules-validate
+  script:
+    - sh scripts/version.sh check
+
+# The first job of a tag pipeline, ahead of any build: the tag must be the
+# version every plug names, and its release notes must exist. A tag that fails
+# here builds, scans and publishes nothing, so a plug can never name an image
+# that was released under another version.
+release:preflight:
+  extends: .versions:base
+  interruptible: false
+  script:
+    - sh scripts/version.sh check --tag "$CI_COMMIT_TAG"
+  rules:
+    - if: $CI_COMMIT_TAG
+
 ##############################
 # Docker/Build
 ##############################
@@ -160,15 +221,25 @@ lint:base-lockstep:
     - docker buildx rm builder 2>/dev/null || true
   retry: 2
 
-# Validate the build on branches. Deliberately does NOT push: only a tag publishes.
+# Validate the build on branches. It never publishes: only a tag does.
 #
 # It builds the Dockerfile's `test` stage for both platforms, which builds the
 # runtime image, starts node, the Claude Code binary and the anchor-watch
 # command inside it (the `smoke` stage), runs the test suite, and
 # checks this repository's spec and ADR indexes -- arm64 under emulation on the
 # BuildKit host. A missing shared library never fails a build on its own (4.1.0
-# shipped without libatomic that way); this job is what catches it. The output is
-# the build cache and nothing else.
+# shipped without libatomic that way); this job is what catches it.
+#
+# It then pushes the runtime image for the same commit to this project's own
+# registry as dev:<short sha>: the image the component-test stage runs this
+# project's components in. It is a test fixture, not a release: nothing tells
+# consumers about it, Docker Hub never sees it, and the project's registry
+# cleanup policy removes short-SHA tags after 30 days (keeping the newest ten).
+#
+# The second build does not pass `--no-cache-filter runtime`. It runs on the
+# same builder straight after the first, which has just built the runtime stage
+# uncached, so it reuses those layers; rebuilding them again would repeat the
+# `apk upgrade` on both platforms for a fixture that is never released.
 #
 # `--no-cache-filter runtime` for the same reason as the push job below: a
 # validation build that replays a stale `apk` layer is not validating what a
@@ -188,6 +259,29 @@ docker:build:
       --provenance=false
       --output type=cacheonly
       -f Dockerfile .
+    - >
+      docker buildx build --push
+      --platform linux/amd64,linux/arm64
+      --target runtime
+      --tag $CI_REGISTRY_IMAGE/dev:$CI_COMMIT_SHORT_SHA
+      --cache-from type=registry,ref=$CI_REGISTRY_IMAGE/cache-image
+      --provenance=false
+      -f Dockerfile .
+
+##############################
+# Component test
+##############################
+# The included components' jobs (see "Components under test" above), narrowed to
+# this project's branch pipelines, where docker:build has pushed the dev image
+# they run in. Defining a job with the component's job name is how any consumer
+# overrides a component's keywords (SPEC-003); `rules` replace the component's.
+index-check:
+  rules:
+    - !reference [.rules-validate, rules]
+
+anchor-watch:
+  rules:
+    - when: never
 
 # Build the release image and push it to this project's GitLab registry as the
 # release candidate. Tag pipelines only.
@@ -491,8 +585,8 @@ docker:publish:
 ##############################
 # Release
 ##############################
-# The GitLab release for a tag: the version's notes, plus the image reference pinned
-# by tag and digest. It sits in the last stage, so it is created only after the
+# The GitLab release for a tag: the version's notes, plus the image reference and
+# its digest. It sits in the last stage, so it is created only after the
 # security stage has passed and the image is published -- the release is the
 # announcement, and it never advertises an image that failed its scan.
 #
@@ -507,8 +601,10 @@ docker:publish:
 # ordering, never for one job alone.
 #
 # release-cli is the tool the `release:` keyword drives, and it authenticates with
-# the job's own token. The tag is a two-platform index (linux/amd64 and
-# linux/arm64), so the index digest is the pin.
+# the job's own token. Creating the release with the keyword, not the API, is
+# also what publishes the components in templates/ to the CI/CD Catalog as this
+# version. The tag is a two-platform index (linux/amd64 and linux/arm64); the
+# notes give its digest for verification, and the tag is the pin.
 release:gitlab:
   stage: release
   image: registry.gitlab.com/gitlab-org/release-cli:v0.24.0@sha256:3f52d526f48e8d10625c722fa6d6423ee82aadeae1b1aa91f07b62551d96dacf
@@ -533,11 +629,19 @@ release:gitlab:
 
       ### Image
 
-      Pin the tag **and** the digest:
+      \`docker.io/boomshadow/anchor-watch:$CI_COMMIT_TAG\`, published for linux/amd64 and
+      linux/arm64. The tag is the pin: release tags are immutable on Docker Hub, so it always
+      names this image. Its digest, for verifying a pull:
 
       \`\`\`
       $PINNED_IMAGE_REF
       \`\`\`
+
+      ### Components
+
+      \`gitlab.com/boomshadow-dev/anchor-watch/drift-check@$CI_COMMIT_TAG\` and
+      \`gitlab.com/boomshadow-dev/anchor-watch/index-check@$CI_COMMIT_TAG\`, in the
+      [GitLab CI/CD Catalog](https://gitlab.com/explore/catalog/boomshadow-dev/anchor-watch).
       NOTES
     - cat release-description.md
   release:

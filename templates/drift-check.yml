@@ -17,7 +17,7 @@ spec:
       default: test
       description: "The stage the anchor-watch job runs in."
     image:
-      default: docker.io/boomshadow/anchor-watch:5.0.0
+      default: docker.io/boomshadow/anchor-watch:4.3.0
       description: "The anchor-watch image. Point it at a mirror or a Dependency Proxy of the same version; the default names the version this component was released with."
 ---
 anchor-watch:
@@ -25,13 +25,18 @@ anchor-watch:
   image: $[[ inputs.image ]]
   script:
     - anchor-watch drift
-  # Every change on its way to the default branch: a merge request, or a branch
-  # when the project has no merge requests (a pull mirror of a repository
-  # hosted elsewhere). `anchor-watch drift` works out the two commits from the
-  # pipeline and deepens a shallow clone itself (SPEC-002). A scheduled
-  # pipeline has no change to check.
+  # Every change on its way to the default branch: in the merge request
+  # pipeline once a merge request is open, and until then (or always, in a
+  # project with no merge requests, such as a pull mirror of a repository
+  # hosted elsewhere) in the branch pipeline of every branch but the default.
+  # A branch with an open merge request runs it once, in the merge request
+  # pipeline, not again in its branch pipeline. `anchor-watch drift` works out
+  # the two commits from the pipeline and deepens a shallow clone itself
+  # (SPEC-002). A scheduled pipeline has no change to check.
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
     - if: $CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH

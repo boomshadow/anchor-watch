@@ -1,30 +1,39 @@
 #!/bin/sh
 # version.sh: the version every plug pins (ADR-006, SPEC-003).
 #
-#   scripts/version.sh check               every plug names one and the same version
-#   scripts/version.sh check --tag <tag>   ... and that version is <tag>, and
-#                                          release-notes/<tag>.md exists and is not empty
+#   scripts/version.sh check               every plug names one and the same version,
+#                                          and release-notes/<that version>.md exists
+#   scripts/version.sh check --tag <tag>   ... and that version is <tag>
 #   scripts/version.sh set <version>       rewrite every plug's version, then check
 #
 # A plug is a file consumers run by reference that names the image by version.
-# Each one carries the version as a literal `docker.io/boomshadow/anchor-watch:<version>`,
-# because a consumer fetches it by tag and can look nothing else up. PLUGS lists
-# them; a new plug is added here and nowhere else.
+# Each one carries the version as a literal `docker.io/boomshadow/anchor-watch:<version>`
+# on the line that uses it, because a consumer fetches a plug by tag and can look
+# nothing else up. PLUGS lists them, one per line: the path, then the text that
+# comes before and after the literal on the line in use, as extended regular
+# expressions. A new plug is added here and nowhere else.
 #
-# No other tracked file may carry such a literal: prose uses `<version>`, so a
+# No other tracked file may carry a literal: prose uses `<version>`, so a
 # release changes only the plugs. Release notes record past versions and test
 # fixtures build their own, so release-notes/ and test/ are not scanned.
 #
-# Run it at the repository root. POSIX sh, so it runs in CI's lint image and on
-# a developer's machine alike. Exit codes: 0 consistent (or rewritten), 1
-# inconsistent, 2 usage or a missing file.
+# Between releases the plugs name the last release, whose notes exist; a
+# release pull request sets the new version and so has to add its notes.
+#
+# Run it at the root of the repository's git work tree. POSIX sh. Exit codes: 0
+# consistent (or rewritten), 1 inconsistent, 2 usage, a missing plug, or no git
+# work tree.
 
 set -eu
 
-PLUGS="templates/drift-check.yml templates/index-check.yml bin/anchor-watch-local"
+PLUGS='templates/drift-check.yml|^      default: |$
+templates/index-check.yml|^      default: |$
+bin/anchor-watch-local|^IMAGE="\$\{ANCHOR_WATCH_IMAGE:-|\}"$'
 
 IMAGE='docker\.io/boomshadow/anchor-watch'
-SEMVER='[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?'
+# Semantic versions as Docker tags allow them: no `+build` metadata, since a
+# Docker tag cannot contain `+`.
+SEMVER='[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?'
 LITERAL="$IMAGE:$SEMVER"
 
 usage() {
@@ -32,75 +41,84 @@ usage() {
     exit 2
 }
 
+fail_usage() {
+    echo "version.sh: $*" >&2
+    exit 2
+}
+
 is_semver() {
     printf '%s\n' "$1" | grep -Eqx "$SEMVER"
 }
 
-# Prints each literal version in file $1, one per line.
-versions_in() {
-    grep -Eo "$LITERAL" "$1" | sed -E "s#^$IMAGE:##" || true
-}
-
-# Prints each file outside the plugs that carries a literal. find, not git, so
-# it runs where git is absent.
-stray_literals() {
-    find . \( -path ./.git -o -path ./release-notes -o -path ./test -o -path ./node_modules \) -prune -o \
-        -type f -print | sed 's#^\./##' | while IFS= read -r file; do
-            if is_plug "$file"; then continue; fi
-            if grep -Eq "$LITERAL" "$file" 2>/dev/null; then printf '%s\n' "$file"; fi
-        done
+# True when file $1 holds more than whitespace.
+has_content() {
+    [ -f "$1" ] && grep -q '[^[:space:]]' "$1"
 }
 
 is_plug() {
-    for plug in $PLUGS; do
-        [ "$plug" = "$1" ] && return 0
+    printf '%s\n' "$PLUGS" | cut -d'|' -f1 | grep -Fxq -- "$1"
+}
+
+# Prints each tracked file outside the plugs, release-notes/ and test/ that
+# carries a literal, one per line.
+stray_literals() {
+    git ls-files -z -- . ':!release-notes/' ':!test/' | tr '\0' '\n' | while IFS= read -r file; do
+        if is_plug "$file"; then continue; fi
+        if [ -f "$file" ] && grep -Eq "$LITERAL" "$file" 2>/dev/null; then printf '%s\n' "$file"; fi
     done
-    return 1
 }
 
 check() {
-    tag="${1:-}"
+    tag="${1-}"
     status=0
     seen=""
 
-    for plug in $PLUGS; do
-        if [ ! -f "$plug" ]; then
-            echo "version.sh: $plug is listed as a plug but does not exist." >&2
-            exit 2
-        fi
-        found=$(versions_in "$plug")
-        if [ -z "$found" ]; then
-            echo "version.sh: $plug names no docker.io/boomshadow/anchor-watch:<version>." >&2
+    git rev-parse --is-inside-work-tree >/dev/null 2>&1 || fail_usage "not inside a git work tree."
+
+    while IFS='|' read -r plug before after; do
+        [ -f "$plug" ] || fail_usage "$plug is listed as a plug but does not exist."
+        in_use=$(sed -nE "s#$before($LITERAL)$after#\\1#p" "$plug" | sed -E "s#^$IMAGE:##")
+        count=$(printf '%s' "$in_use" | grep -c . || true)
+        if [ "$count" -ne 1 ]; then
+            echo "version.sh: $plug must name the image exactly once on the line that uses it; found $count." >&2
             status=1
             continue
         fi
-        for v in $found; do
-            if [ -z "$seen" ]; then
-                seen="$v"
-            elif [ "$v" != "$seen" ]; then
-                echo "version.sh: $plug names $v, but another plug names $seen." >&2
+        # Any other literal in the plug, such as one in a comment, must agree.
+        for v in $(grep -Eo "$LITERAL" "$plug" | sed -E "s#^$IMAGE:##"); do
+            if [ "$v" != "$in_use" ]; then
+                echo "version.sh: $plug uses $in_use but also names $v." >&2
                 status=1
             fi
         done
-    done
+        if [ -z "$seen" ]; then
+            seen="$in_use"
+        elif [ "$in_use" != "$seen" ]; then
+            echo "version.sh: $plug names $in_use, but another plug names $seen." >&2
+            status=1
+        fi
+    done <<EOF
+$PLUGS
+EOF
 
     strays=$(stray_literals)
     if [ -n "$strays" ]; then
         echo "version.sh: these files name a version of the image; use <version> in prose, or list the file as a plug:" >&2
-        printf '  %s\n' $strays >&2
+        printf '%s\n' "$strays" | while IFS= read -r file; do printf '  %s\n' "$file" >&2; done
+        status=1
+    fi
+
+    if [ -n "$seen" ] && ! has_content "release-notes/$seen.md"; then
+        echo "version.sh: the plugs name $seen, but release-notes/$seen.md is missing or empty." >&2
         status=1
     fi
 
     if [ -n "$tag" ]; then
         if ! is_semver "$tag"; then
-            echo "version.sh: tag $tag is not a semantic version." >&2
+            echo "version.sh: tag $tag is not a semantic version that can be a Docker tag." >&2
             status=1
         elif [ -n "$seen" ] && [ "$seen" != "$tag" ]; then
             echo "version.sh: the plugs name $seen, but the tag is $tag. Run scripts/version.sh set $tag in the release pull request." >&2
-            status=1
-        fi
-        if [ ! -s "release-notes/$tag.md" ]; then
-            echo "version.sh: release-notes/$tag.md is missing or empty." >&2
             status=1
         fi
     fi
@@ -109,7 +127,7 @@ check() {
         if [ -n "$tag" ]; then
             echo "Every plug names $seen, the tag, and its release notes exist."
         else
-            echo "Every plug names $seen."
+            echo "Every plug names $seen, and its release notes exist."
         fi
     fi
     return "$status"
@@ -117,15 +135,21 @@ check() {
 
 set_version() {
     version="$1"
-    is_semver "$version" || { echo "version.sh: $version is not a semantic version." >&2; exit 2; }
-    for plug in $PLUGS; do
-        [ -f "$plug" ] || { echo "version.sh: $plug is listed as a plug but does not exist." >&2; exit 2; }
+    is_semver "$version" || fail_usage "$version is not a semantic version that can be a Docker tag."
+    while IFS='|' read -r plug before after; do
+        [ -f "$plug" ] || fail_usage "$plug is listed as a plug but does not exist."
+    done <<EOF
+$PLUGS
+EOF
+    while IFS='|' read -r plug before after; do
         tmp="$plug.version-tmp"
         sed -E "s#$LITERAL#docker.io/boomshadow/anchor-watch:$version#g" "$plug" > "$tmp"
         # cat, not mv, so the plug keeps its mode (bin/anchor-watch-local is executable).
         cat "$tmp" > "$plug"
         rm -f "$tmp"
-    done
+    done <<EOF
+$PLUGS
+EOF
     check
 }
 
@@ -135,7 +159,11 @@ case "$1" in
         shift
         case $# in
             0) check ;;
-            2) [ "$1" = "--tag" ] || usage; check "$2" ;;
+            2)
+                [ "$1" = "--tag" ] || usage
+                [ -n "$2" ] || fail_usage "--tag needs a tag."
+                check "$2"
+                ;;
             *) usage ;;
         esac
         ;;

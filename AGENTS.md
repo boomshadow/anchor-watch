@@ -122,10 +122,13 @@ it only by copying a newer release from anchored-development.
   never `$[[ component.* ]]` or input functions such as `default()`, one job per template,
   no `workflow:` or global keywords, and never a credential as an input.
 - **Versions are literals, written by the script.** Every plug names the image as
-  `docker.io/boomshadow/anchor-watch:<version>`; prose writes `<version>`. Don't edit a
-  literal by hand: run `scripts/version.sh set <version>` in the release pull request.
-  `lint:versions` fails a branch where the plugs disagree or another file carries a
-  literal. A new plug goes in the script's `PLUGS` list.
+  `docker.io/boomshadow/anchor-watch:<version>` on the line that uses it; prose writes
+  `<version>`. Between releases the plugs name the last release. Don't edit a literal by
+  hand: run `scripts/version.sh set <version>` in the release pull request, alongside the
+  new `release-notes/<version>.md`. `lint:versions` fails a branch where the plugs
+  disagree, their version has no release notes, or another tracked file carries a
+  literal. A new plug goes in the script's `PLUGS` list, with the text around its
+  literal on the line in use.
 - **Never run `drift-check` against this repository from the branch under test.** The
   pipeline includes both components at the commit under test, runs `index-check` in the
   branch's dev image, and keeps the included `anchor-watch` job off.

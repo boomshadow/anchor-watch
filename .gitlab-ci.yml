@@ -165,12 +165,22 @@ lint:base-lockstep:
 
       echo "OK: build stage and runtime are both on Alpine $build_alpine."
 
+# The version checks read tracked files with git, so they run in the docker CLI
+# image the build jobs already pin, which carries git, rather than in a third
+# pinned image.
+.versions:base:
+  stage: lint
+  image: !reference [.docker:base, image]
+
 # Every plug names the image by the same version literal (ADR-006). On a branch
-# the plugs must agree with each other, and no other file may carry a literal,
-# so the release pull request that bumps them (scripts/version.sh set) is the
-# only place a version changes.
+# the plugs must agree with each other, their version must have release notes,
+# and no other tracked file may carry a literal, so the release pull request
+# that bumps them (scripts/version.sh set) is the only place a version changes,
+# and it cannot pass without the new version's notes.
 lint:versions:
-  extends: .lint:base
+  extends:
+    - .versions:base
+    - .rules-validate
   script:
     - sh scripts/version.sh check
 
@@ -179,7 +189,7 @@ lint:versions:
 # here builds, scans and publishes nothing, so a plug can never name an image
 # that was released under another version.
 release:preflight:
-  extends: .lint:base
+  extends: .versions:base
   interruptible: false
   script:
     - sh scripts/version.sh check --tag "$CI_COMMIT_TAG"
@@ -221,11 +231,15 @@ release:preflight:
 # shipped without libatomic that way); this job is what catches it.
 #
 # It then pushes the runtime image for the same commit to this project's own
-# registry as dev:<short sha>, for the component-test stage to run this
+# registry as dev:<short sha>: the image the component-test stage runs this
 # project's components in. It is a test fixture, not a release: nothing tells
 # consumers about it, Docker Hub never sees it, and the project's registry
 # cleanup policy removes short-SHA tags after 30 days (keeping the newest ten).
-# The second build reuses the first one's layers on the same builder.
+#
+# The second build does not pass `--no-cache-filter runtime`. It runs on the
+# same builder straight after the first, which has just built the runtime stage
+# uncached, so it reuses those layers; rebuilding them again would repeat the
+# `apk upgrade` on both platforms for a fixture that is never released.
 #
 # `--no-cache-filter runtime` for the same reason as the push job below: a
 # validation build that replays a stale `apk` layer is not validating what a

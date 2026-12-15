@@ -14,7 +14,7 @@ spec:
       default: test
       description: "The stage the index-check job runs in."
     image:
-      default: docker.io/boomshadow/anchor-watch:5.0.0
+      default: docker.io/boomshadow/anchor-watch:4.3.0
       description: "The anchor-watch image. Point it at a mirror or a Dependency Proxy of the same version; the default names the version this component was released with."
 ---
 index-check:
@@ -22,12 +22,17 @@ index-check:
   image: $[[ inputs.image ]]
   script:
     - anchor-watch index --check
-  # Merge requests and every branch, the default branch included: two changes
-  # can each carry a fresh index and still leave a stale one once both are
-  # merged, and the default branch is where that shows. The check needs no
-  # credential and takes seconds. A scheduled pipeline changes no document.
+  # In the merge request pipeline once a merge request is open, and in the
+  # branch pipeline of every other branch, the default branch included: two
+  # changes can each carry a fresh index and still leave a stale one once both
+  # are merged, and the default branch is where that shows. A branch with an
+  # open merge request runs it once, in the merge request pipeline. The check
+  # needs no credential and takes seconds. A scheduled pipeline changes no
+  # document.
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
     - if: $CI_COMMIT_BRANCH

@@ -53,11 +53,13 @@ include:
   - component: gitlab.com/boomshadow-dev/anchor-watch/index-check@<version>
 ```
 
-- **`drift-check`** adds the `anchor-watch` job, which runs `anchor-watch drift` on every merge request,
-  and on every branch other than the default branch for a project with no merge requests (a pull mirror).
-  It needs a [credential](#authentication).
-- **`index-check`** adds the `index-check` job, which runs `anchor-watch index --check` on merge requests
-  and every branch, the default branch included. It needs no credential.
+- **`drift-check`** adds the `anchor-watch` job, which runs `anchor-watch drift`. It runs in the branch
+  pipeline of every branch other than the default until the branch has an open merge request, and from
+  then on in its merge request pipelines, so each change is checked once. A project with no merge
+  requests, such as a pull mirror, runs it in its branch pipelines. It needs a
+  [credential](#authentication).
+- **`index-check`** adds the `index-check` job, which runs `anchor-watch index --check` the same way, on
+  every branch including the default one. It needs no credential.
 
 Both take two inputs: `stage` (default `test`) and `image` (default: the release's image on Docker Hub).
 Point `image` at a mirror or a Dependency Proxy of the **same version** to avoid Docker Hub's pull limits,
@@ -71,19 +73,25 @@ anchor-watch:
   allow_failure: true
 ```
 
-The components set no `workflow:` rules. If your project runs pipelines for both a merge request and its
-branch, add your own `workflow:` rules to avoid running each job twice
-([docs](https://docs.gitlab.com/ci/yaml/workflow/#switch-between-branch-pipelines-and-merge-request-pipelines)).
-Renovate's `gitlabci` manager updates `include: component:` versions.
+The components set no `workflow:` rules. If your project's `workflow:` rules create no merge request
+pipelines while you have merge requests open, override the jobs' `rules`: a branch with an open merge
+request otherwise runs neither job.
+
+Renovate's `gitlabci` manager updates `include: component:` versions, but it reads them from git tags,
+and a tag whose release failed stays a tag with no image behind it. Extend this repository's
+[Renovate preset](#renovate) so it offers only released versions.
 
 ### GitLab on another instance
 
 A component can be included with `include: component:` only on the instance that hosts it. On GitLab
 Self-Managed, use one of these.
 
-**Mirror the project** and make the mirror a CI/CD Catalog project. This is
-[GitLab's documented way](https://docs.gitlab.com/ci/components/#use-a-gitlabcom-component-on-gitlab-self-managed)
-to use a GitLab.com component, and then `include: component:` works with your instance's path.
+**Mirror the project**, and include the components from the mirror by release tag with
+`include: component:` and your instance's path. A component included by tag, commit or branch needs no
+Catalog release ([component versions](https://docs.gitlab.com/ci/components/#component-versions)); only
+`~latest` and partial versions do. The mirror cannot publish to its own Catalog anyway, since its tag
+pipeline needs this project's build runners and Docker Hub credential, so turn off CI/CD on the mirror
+and mirrored tags start no pipelines.
 
 **Include the files by URL**, pinned to a release tag, with
 [`include: cache:`](https://docs.gitlab.com/ci/yaml/#includecache) (GitLab 19.0 and later, up to a day) so
@@ -101,8 +109,14 @@ The same `inputs:` apply ([docs](https://docs.gitlab.com/ci/yaml/#includeinputs)
 [`integrity:`](https://docs.gitlab.com/ci/yaml/#includeintegrity), a hash of the file, to verify it on
 every run. Renovate cannot recompute that hash, so every update then needs it changed by hand.
 
-Renovate does not find these URLs on its own. Extend this repository's preset, pinned to a release, and
-it proposes new versions as they are released
+Renovate does not find these URLs on its own; [the preset](#renovate) does.
+
+Pull the image with credentials, or through a Dependency Proxy or registry mirror with the `image` input:
+anonymous Docker Hub pulls are [rate-limited](https://docs.docker.com/docker-hub/usage/).
+
+### Renovate
+
+This repository ships a [Renovate preset](default.json). Extend it, pinned to a release
 ([presets](https://docs.renovatebot.com/config-presets/)):
 
 ```json
@@ -111,12 +125,16 @@ it proposes new versions as they are released
 }
 ```
 
-Renovate fetches `github>` presets from github.com wherever it runs, so give a Renovate instance outside
-GitHub a github.com token, or it will be rate-limited
-([docs](https://docs.renovatebot.com/getting-started/private-packages/#looking-up-changelogs)).
+- It offers `include: component:` versions only once their release exists, never a tag whose release
+  failed.
+- It updates remote-include URLs, and an `image` input that names `boomshadow/anchor-watch:<version>`
+  under a mirror or proxy prefix.
+- It groups those into one update.
 
-Pull the image with credentials, or through a Dependency Proxy or registry mirror with the `image` input:
-anonymous Docker Hub pulls are [rate-limited](https://docs.docker.com/docker-hub/usage/).
+Renovate's preset manager proposes newer versions of the `#<version>` reference itself. It looks GitHub
+releases and `github>` presets up on github.com wherever it runs, so give a Renovate instance outside
+GitHub a github.com token for both, or it will be rate-limited
+([docs](https://docs.renovatebot.com/getting-started/private-packages/#looking-up-changelogs)).
 
 ### On a developer's machine
 
@@ -211,7 +229,9 @@ through the browser and prints a long-lived token tied to your Claude subscripti
 
 Don't mark it **protected**. GitLab exposes protected variables only to pipelines on protected
 branches and tags, and drift detection runs in merge request pipelines from feature branches — a
-protected token is missing exactly where it is needed.
+protected token is missing exactly where it is needed. An unprotected token is readable by anyone who
+can push a branch whose CI configuration prints or sends it. Mark it masked and hidden, and limit who
+can push branches ([CI/CD variable security](https://docs.gitlab.com/ci/variables/#cicd-variable-security)).
 
 #### Amazon Bedrock
 
@@ -243,8 +263,10 @@ components' Catalog version and the version every plug names are the same string
 
 ## Releasing
 
-A release pull request runs `scripts/version.sh set <version>`, which rewrites the version every plug
-names, and adds `release-notes/<version>.md`. Tagging its merge commit releases it.
+Between releases every plug names the last release. A release pull request runs
+`scripts/version.sh set <version>`, which rewrites the version every plug names, and adds
+`release-notes/<version>.md`; its pipeline fails until both are there. Tagging its merge commit releases
+it.
 
 Publishing happens **only from a git tag**, and only once the image has passed its scans. A tag
 pushed to this repository on `main` reaches the GitLab mirror where CI runs. The pipeline's first job

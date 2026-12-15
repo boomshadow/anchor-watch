@@ -606,14 +606,24 @@ docker:publish:
 # reference) without a DAG edge, so the job waits for every earlier stage by stage
 # ordering, never for one job alone.
 #
-# release-cli is the tool the `release:` keyword drives, and it authenticates with
-# the job's own token. Creating the release with the keyword, not the API, is
-# also what publishes the components in templates/ to the CI/CD Catalog as this
-# version. The tag is a two-platform index (linux/amd64 and linux/arm64); the
-# notes give its digest for verification, and the tag is the pin.
+# The `release:` keyword creates the release with glab, the GitLab CLI, when the
+# job's image has glab 1.58.0 or later, and otherwise falls back to the
+# deprecated release-cli, which this image does not carry. glab logs in with the
+# job's own token. Creating the release with the keyword, not the API, is also
+# what publishes the components in templates/ to the CI/CD Catalog as this
+# version.
+#
+# The image is gitlab/glab on Docker Hub: GitLab's own build of the CLI, the same
+# image (same digest) it publishes as registry.gitlab.com/gitlab-org/cli. The
+# Docker Hub name is pinned because only Docker Hub gives Renovate the release
+# timestamp its soak needs.
+#
+# The released anchor-watch tag is a two-platform index (linux/amd64 and
+# linux/arm64); the notes give its digest for verification, and the tag is the
+# pin.
 release:gitlab:
   stage: release
-  image: registry.gitlab.com/gitlab-org/release-cli:v0.24.0@sha256:3f52d526f48e8d10625c722fa6d6423ee82aadeae1b1aa91f07b62551d96dacf
+  image: gitlab/glab:v1.134.0@sha256:5638f14ad37187ac76f8ccdc24c8732799ee105e7fc956dadafb023e2bda3d3f
   interruptible: false
   dependencies:
     - docker:publish

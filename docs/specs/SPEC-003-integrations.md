@@ -116,7 +116,7 @@ The repository is a Claude Code plugin marketplace named `anchor-watch` (`.claud
 
 ### Skills
 
-The plugin's skills are written in the Agent Skills format: their frontmatter uses only `name`, `description`, `compatibility` and `allowed-tools`, so they also load outside Claude Code.
+The plugin's skills are written in the Agent Skills format: their frontmatter uses only the fields that format defines (`name`, `description`, `license`, `compatibility`, `metadata` and `allowed-tools`), so they also load outside Claude Code.
 
 | Skill | What it does |
 |---|---|

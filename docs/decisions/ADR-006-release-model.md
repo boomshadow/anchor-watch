@@ -27,7 +27,7 @@ The security scans of a release run against the image the release would publish.
 - **Minor**: a new capability, and any change to the drift detector's default instructions, since that can change findings.
 - **Patch**: fixes, and dependency, Claude Code and base-image refreshes.
 
-**Tag pins.** Each plug names the image as `docker.io/boomshadow/anchor-watch:<version>`. The tag is the pin: Docker Hub's immutable release tags mean it always names the image that was released under it. Each release's notes list the digest, for verifying a pull.
+**Tag pins.** Each plug that runs the image names it as `docker.io/boomshadow/anchor-watch:<version>`; the Claude Code plugin's manifest carries the same version on its own (ADR-009). The tag is the pin: Docker Hub's immutable release tags mean it always names the image that was released under it. Each release's notes list the digest, for verifying a pull.
 
 **Checked literals.** The version is a literal in each plug, rewritten together by `scripts/version.sh set` in the pull request that prepares the release (SPEC-003). Every branch pipeline checks that the plugs agree, that their version has release notes, and that no other tracked file carries a literal: between releases the plugs name the last release, and a release pull request cannot pass until it adds the new version's notes. The first job of every tag pipeline checks that the plugs name the tag, and nothing builds when they do not.
 

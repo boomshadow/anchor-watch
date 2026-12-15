@@ -169,7 +169,7 @@ lint:base-lockstep:
   stage: lint
   image: !reference [.docker:base, image]
 
-# Every plug names the image by the same version literal (ADR-006). On a branch
+# Every plug carries the same release version as a literal (ADR-006). On a branch
 # the plugs must agree with each other, their version must have release notes,
 # and no other tracked file may carry a literal, so the release pull request
 # that bumps them (scripts/version.sh set) is the only place a version changes,

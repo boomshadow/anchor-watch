@@ -18,7 +18,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, test } from "node:test";
 import { claudeArgs, INSTRUCTIONS, LOCK_FILES, MAX_DIFF, MAX_INLINE_DIFF, SCHEMA, TOOLS } from "../src/drift/prepare.mjs";
-import { determineRange } from "../src/drift/range.mjs";
+import { determineRange, forkSkip } from "../src/drift/range.mjs";
 import { printable, schemaProblem } from "../src/drift/verdict.mjs";
 import { CLI, commit, ENV, git, tempDir, write } from "./helpers.mjs";
 
@@ -198,6 +198,42 @@ describe("choosing the commits", () => {
     writeFileSync(event, JSON.stringify({ pull_request: { base: {}, head: {} } }));
     const env = { CI: "true", GITHUB_EVENT_NAME: "pull_request", GITHUB_EVENT_PATH: event };
     assert.throws(() => determineRange(repo, {}, env), /no pull_request base and head/);
+  });
+
+  test("a GitHub pull_request in a shallow checkout of its merge commit fetches the base and head", () => {
+    // What actions/checkout leaves by default for a pull_request event: the
+    // pull request's merge commit, one commit deep, and nothing else. Here the
+    // head has moved on since that merge commit was made, and lives only under
+    // refs/pull/1/head, as a pull request's head does on GitHub: neither the
+    // merge commit's history nor the branches lead to it.
+    const { repo: origin, base } = changeRepo();
+    git(origin, "checkout", "-q", "main");
+    write(origin, "README.md", "later\n");
+    commit(origin, "later on main");
+    const tip = rev(origin, "main");
+    git(origin, "merge", "-q", "--no-ff", "-m", "merge", "change");
+    git(origin, "update-ref", "refs/pull/1/merge", rev(origin, "HEAD"));
+    git(origin, "reset", "-q", "--hard", tip);
+    git(origin, "checkout", "-q", "change");
+    write(origin, "src/thing.js", "export const thing = () => 3;\n");
+    commit(origin, "push again");
+    const head = rev(origin, "HEAD");
+    git(origin, "update-ref", "refs/pull/1/head", head);
+    git(origin, "checkout", "-q", "main");
+    git(origin, "branch", "-q", "-D", "change");
+    // GitHub serves any commit reachable from its refs by id.
+    git(origin, "config", "uploadpack.allowReachableSHA1InWant", "true");
+    const checkout = realpathSync(tempDir());
+    git(checkout, "init", "-q");
+    git(checkout, "remote", "add", "origin", `file://${origin}`);
+    git(checkout, "fetch", "-q", "--depth", "1", "--no-tags", "origin", "+refs/pull/1/merge:refs/remotes/pull/1/merge");
+    git(checkout, "checkout", "-q", "--detach", "refs/remotes/pull/1/merge");
+    assert.equal(git(checkout, "rev-parse", "--is-shallow-repository").trim(), "true");
+    assert.throws(() => git(checkout, "cat-file", "-e", `${head}^{commit}`));
+    const event = join(tempDir(), "event.json");
+    writeFileSync(event, JSON.stringify({ pull_request: { base: { sha: tip }, head: { sha: head } } }));
+    const env = { CI: "true", GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "pull_request", GITHUB_EVENT_PATH: event };
+    assert.deepEqual(determineRange(checkout, {}, env), { base, head, mode: "github-pull-request" });
   });
 
   test("an unrecognised CI pipeline exits 2 instead of guessing", () => {
@@ -623,6 +659,81 @@ describe("the one-shot", () => {
     assert.equal(result.code, 2);
     assert.ok(!existsSync(dirname(JSON.parse(readFileSync(log, "utf-8")).cwd)));
     assert.equal(worktrees(repo).length, 1);
+  });
+});
+
+describe("pull requests from forks", () => {
+  // A pull_request event payload whose head lives in `headRepo` (null for a
+  // deleted fork) and whose base lives in owner/repo.
+  function pullRequestEvent({ base, head }, headRepo) {
+    const event = join(tempDir(), "event.json");
+    writeFileSync(
+      event,
+      JSON.stringify({
+        pull_request: {
+          base: { sha: base, repo: { full_name: "owner/repo" } },
+          head: { sha: head, repo: headRepo === null ? null : { full_name: headRepo } },
+        },
+      }),
+    );
+    return { CI: "true", GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "pull_request", GITHUB_EVENT_PATH: event };
+  }
+
+  test("a pull request from a branch in the same repository is checked", () => {
+    const { base, head } = changeRepo();
+    assert.equal(forkSkip(pullRequestEvent({ base, head }, "owner/repo")), null);
+  });
+
+  test("a pull request from a fork is skipped, and the reason names the fork", () => {
+    const { base, head } = changeRepo();
+    assert.match(forkSkip(pullRequestEvent({ base, head }, "someone/repo")), /^Skipped: this pull request comes from a fork \(someone\/repo\)/);
+  });
+
+  test("a pull request from a deleted fork is skipped", () => {
+    const { base, head } = changeRepo();
+    assert.match(forkSkip(pullRequestEvent({ base, head }, null)), /a repository that no longer exists/);
+  });
+
+  test("outside a GitHub pull_request event nothing is skipped", () => {
+    assert.equal(forkSkip({}), null);
+    assert.equal(forkSkip({ CI: "true", GITHUB_EVENT_NAME: "push", GITHUB_EVENT_PATH: "/nonexistent" }), null);
+  });
+
+  test("a payload without the base repository is an error, not a guess", () => {
+    const event = join(tempDir(), "event.json");
+    writeFileSync(event, JSON.stringify({ pull_request: { base: { sha: "0".repeat(40) }, head: { sha: "1".repeat(40) } } }));
+    assert.throws(() => forkSkip({ GITHUB_EVENT_NAME: "pull_request", GITHUB_EVENT_PATH: event }), /no pull_request base repository/);
+  });
+
+  test("the one-shot skips a fork's pull request with a notice, exit 0, and never calls claude", () => {
+    const { repo, base, head } = changeRepo();
+    const log = join(tempDir(), "claude.json");
+    const env = driftEnv({ ...pullRequestEvent({ base, head }, "someone/repo"), STUB_CLAUDE_LOG: log });
+    const result = runCli(repo, env, "drift");
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /^::notice title=anchor-watch drift::Skipped: this pull request comes from a fork/);
+    assert.ok(!existsSync(log));
+  });
+
+  test("the one-shot skips a fork's pull request even when commits are given explicitly", () => {
+    const { repo, base, head } = changeRepo();
+    const log = join(tempDir(), "claude.json");
+    const env = driftEnv({ ...pullRequestEvent({ base, head }, "someone/repo"), STUB_CLAUDE_LOG: log });
+    const result = runCli(repo, env, "drift", "--base", "main", "--head", "change");
+    assert.equal(result.code, 0, result.stderr);
+    assert.ok(!existsSync(log));
+  });
+
+  test("the one-shot checks a pull request from the same repository", () => {
+    const { repo, base, head } = changeRepo();
+    const log = join(tempDir(), "claude.json");
+    const canned = join(tempDir(), "out.json");
+    writeFileSync(canned, output({ findings: [FINDING], summary: "s" }));
+    const env = driftEnv({ ...pullRequestEvent({ base, head }, "owner/repo"), STUB_CLAUDE_LOG: log, STUB_CLAUDE_OUTPUT: canned });
+    const result = runCli(repo, env, "drift");
+    assert.equal(result.code, 1, result.stderr);
+    assert.match(result.stdout, /DRIFT: src\/thing.js:1/);
+    assert.ok(existsSync(log));
   });
 });
 

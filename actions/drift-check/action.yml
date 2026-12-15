@@ -1,0 +1,24 @@
+# anchor-watch drift-check: a GitHub Action that checks a pull request for
+# drift between the code and its specs, ADRs, tests and navigation aids
+# (SPEC-003). It runs `anchor-watch drift` in the anchor-watch image, the same
+# command the GitLab component runs.
+#
+# Use it in a `pull_request` workflow. The step needs a Claude credential in its
+# environment from a repository secret: CLAUDE_CODE_OAUTH_TOKEN (from
+# `claude setup-token`) or ANTHROPIC_API_KEY. A pull request from a fork is
+# skipped with a notice, since GitHub gives it no secrets (ADR-008).
+name: anchor-watch drift-check
+description: Checks a pull request for drift between its code and its specs, ADRs, tests and navigation aids.
+author: boomshadow
+runs:
+  using: docker
+  image: docker://docker.io/boomshadow/anchor-watch:5.0.0
+  args: [anchor-watch, drift]
+  env:
+    # GitHub runs a Docker action as root over a workspace the runner's own
+    # user owns, and git refuses a repository another user owns. The workspace
+    # is this job's own checkout, so it is marked safe for git in this
+    # container only, in git's command scope (ADR-008).
+    GIT_CONFIG_COUNT: "1"
+    GIT_CONFIG_KEY_0: safe.directory
+    GIT_CONFIG_VALUE_0: /github/workspace

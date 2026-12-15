@@ -77,12 +77,12 @@ export function schemaProblem(output) {
 
 // Text from the model or the repository, made safe to print: C0 control
 // characters other than tab and newline (ESC and lone carriage returns among
-// them), DEL, C1 controls and bidirectional overrides are shown as \u escapes,
+// them), DEL, C1 controls and bidirectional controls are shown as \u escapes,
 // so output cannot move the cursor, rewrite earlier lines, or reorder text in a
 // terminal or a CI log.
 export function printable(value) {
   return String(value).replace(
-    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,
+    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,
     (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
   );
 }

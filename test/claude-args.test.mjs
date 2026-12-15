@@ -11,15 +11,17 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { CLI, commit, ENV, git, tempDir, write } from "./helpers.mjs";
 
-// The real claude, never the stub: no stub directory on PATH, and no
-// credential or provider setting of any kind.
+// The real claude, never the stub: no stub directory on PATH, no credential
+// or provider setting of any kind, and the API pointed at a closed local port,
+// so no model can be called even where a login exists.
 function realClaudeEnv() {
   const env = { ...ENV, HOME: tempDir() };
   for (const key of Object.keys(env)) {
     if (/^(ANTHROPIC_|CLAUDE_CODE_|CLAUDE_CONFIG_DIR$|AWS_|GOOGLE_|CLOUD_ML_|VERTEX_)/.test(key)) delete env[key];
     if (/^(CI|GITLAB_CI|GITHUB_ACTIONS)$/.test(key) || key.startsWith("CI_") || key.startsWith("GITHUB_")) delete env[key];
   }
-  return env;
+  const nowhere = "http://127.0.0.1:9";
+  return { ...env, ANTHROPIC_BASE_URL: nowhere, ANTHROPIC_BEDROCK_BASE_URL: nowhere, ANTHROPIC_VERTEX_BASE_URL: nowhere };
 }
 
 const hasClaude = spawnSync("claude", ["--version"], { env: realClaudeEnv(), encoding: "utf-8" }).status === 0;

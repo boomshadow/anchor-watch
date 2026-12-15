@@ -17,7 +17,7 @@ import {
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, test } from "node:test";
-import { claudeArgs, INSTRUCTIONS, MAX_INLINE_DIFF, SCHEMA, TOOLS } from "../src/drift/prepare.mjs";
+import { claudeArgs, INSTRUCTIONS, LOCK_FILES, MAX_DIFF, MAX_INLINE_DIFF, SCHEMA, TOOLS } from "../src/drift/prepare.mjs";
 import { determineRange } from "../src/drift/range.mjs";
 import { printable, schemaProblem } from "../src/drift/verdict.mjs";
 import { CLI, commit, ENV, git, tempDir, write } from "./helpers.mjs";
@@ -115,30 +115,44 @@ describe("choosing the commits", () => {
     assert.deepEqual(determineRange(repo, {}, env), { base, head, mode: "gitlab-merge-request" });
   });
 
+  // A merged results pipeline's commit: main moved on after the branch was cut,
+  // and the pipeline merges the branch into it.
+  function mergedResult() {
+    const { repo, base } = changeRepo();
+    git(repo, "checkout", "-q", "main");
+    write(repo, "README.md", "merged to main after the branch was cut\n");
+    commit(repo, "later on main");
+    const target = rev(repo, "HEAD");
+    git(repo, "merge", "-q", "--no-ff", "-m", "merged result", "change");
+    return { repo, base, target, merge: rev(repo, "HEAD") };
+  }
+
   for (const type of ["merged_result", "merge_train"]) {
-    test(`a GitLab ${type} pipeline compares the target branch's commit with the merge commit`, () => {
-      const { repo, base } = changeRepo();
-      git(repo, "checkout", "-q", "main");
-      write(repo, "README.md", "merged to main after the branch was cut\n");
-      commit(repo, "later on main");
-      const target = rev(repo, "HEAD");
-      git(repo, "merge", "-q", "--no-ff", "-m", "merged result", "change");
-      const merge = rev(repo, "HEAD");
-      const env = {
-        CI: "true",
-        CI_MERGE_REQUEST_EVENT_TYPE: type,
-        CI_MERGE_REQUEST_DIFF_BASE_SHA: base,
-        CI_MERGE_REQUEST_TARGET_BRANCH_SHA: target,
-        CI_COMMIT_SHA: merge,
-      };
+    test(`a GitLab ${type} pipeline compares the merge commit with its first parent`, () => {
+      const { repo, base, target, merge } = mergedResult();
+      const env = { CI: "true", CI_MERGE_REQUEST_EVENT_TYPE: type, CI_MERGE_REQUEST_DIFF_BASE_SHA: base, CI_COMMIT_SHA: merge };
       assert.deepEqual(determineRange(repo, {}, env), { base: target, head: merge, mode: "gitlab-merged-result" });
     });
   }
 
-  test("a merged results pipeline without the target branch's commit exits 2", () => {
+  test("a merged results pipeline uses GitLab's pipeline base when it is given", () => {
+    const { repo, base, merge } = mergedResult();
+    // Not the merge's first parent, so the test tells the two rules apart.
+    const pipelineBase = base;
+    const env = {
+      CI: "true",
+      CI_MERGE_REQUEST_EVENT_TYPE: "merged_result",
+      CI_MERGE_REQUEST_DIFF_BASE_SHA: base,
+      CI_MERGE_REQUEST_PIPELINE_BASE_SHA: pipelineBase,
+      CI_COMMIT_SHA: merge,
+    };
+    assert.deepEqual(determineRange(repo, {}, env), { base: pipelineBase, head: merge, mode: "gitlab-merged-result" });
+  });
+
+  test("a merged results pipeline whose commit is not a merge exits 2", () => {
     const { repo, base, head } = changeRepo();
-    const env = { CI: "true", CI_MERGE_REQUEST_EVENT_TYPE: "merged_result", CI_MERGE_REQUEST_DIFF_BASE_SHA: base, CI_COMMIT_SHA: head };
-    assert.throws(() => determineRange(repo, {}, env), /without CI_MERGE_REQUEST_TARGET_BRANCH_SHA/);
+    const env = { CI: "true", CI_MERGE_REQUEST_EVENT_TYPE: "merge_train", CI_MERGE_REQUEST_DIFF_BASE_SHA: base, CI_COMMIT_SHA: head };
+    assert.throws(() => determineRange(repo, {}, env), /is not a merge of two commits/);
   });
 
   test("a GitLab branch pipeline compares from the merge base with the default branch, not its tip", () => {
@@ -319,6 +333,18 @@ describe("preparing a run", () => {
     runCli(repo, driftEnv(), "drift", "verdict", "--run-dir", runDir);
   });
 
+  test("a repository's fsmonitor program does not run while the exports are written", () => {
+    const { repo } = changeRepo();
+    const marker = join(tempDir(), "fsmonitor-ran");
+    const program = join(tempDir(), "fsmonitor");
+    writeFileSync(program, `#!/bin/sh\ntouch ${marker}\nexit 1\n`);
+    chmodSync(program, 0o755);
+    git(repo, "config", "core.fsmonitor", program);
+    const runDir = prepareRun(repo, driftEnv(), "--base", "main", "--head", "change");
+    assert.ok(!existsSync(marker));
+    runCli(repo, driftEnv(), "drift", "verdict", "--run-dir", runDir);
+  });
+
   test("the repository's additions are read from the base commit; the change's own edits do not apply", () => {
     const { repo } = changeRepo();
     git(repo, "checkout", "-q", "main");
@@ -369,6 +395,67 @@ describe("preparing a run", () => {
     assert.match(readRun(runDir, "diff/diff.patch"), /^diff --git/);
     const args = runArgs(runDir);
     assert.deepEqual(args.slice(-3), ["--add-dir", join(runDir, "base"), join(runDir, "diff")]);
+    runCli(repo, driftEnv(), "drift", "verdict", "--run-dir", runDir);
+  });
+
+  test("lock files are summarized in one line each, at any depth, and only by exact name", () => {
+    const { repo } = changeRepo();
+    write(repo, "package-lock.json", "LOCK-CONTENT-ROOT\n".repeat(3));
+    write(repo, "sub/dir/yarn.lock", "LOCK-CONTENT-NESTED\n");
+    write(repo, "deps.lock", "NOT-A-LOCK-FILE-1\n");
+    write(repo, "notyarn.lock", "NOT-A-LOCK-FILE-2\n");
+    write(repo, "yarn.lock.orig", "NOT-A-LOCK-FILE-3\n");
+    commit(repo, "locks");
+    const runDir = prepareRun(repo, driftEnv(), "--base", "main", "--head", "change");
+    const prompt = readRun(runDir, "prompt.md");
+    assert.doesNotMatch(prompt, /LOCK-CONTENT/);
+    assert.match(prompt, /<summarized-files>[\s\S]*\nA package-lock\.json \+3 -0\nA sub\/dir\/yarn\.lock \+1 -0\n<\/summarized-files>/);
+    for (const n of [1, 2, 3]) assert.match(prompt, new RegExp(`<diff>[\\s\\S]*NOT-A-LOCK-FILE-${n}[\\s\\S]*</diff>`));
+    // The full file is still there to read.
+    assert.match(readRun(runDir, "head/package-lock.json"), /LOCK-CONTENT-ROOT/);
+    assert.ok(LOCK_FILES.includes("Package.resolved") && LOCK_FILES.includes(".terraform.lock.hcl"));
+    runCli(repo, driftEnv(), "drift", "verdict", "--run-dir", runDir);
+  });
+
+  test("a change to lock files alone is still checked", () => {
+    const { repo } = changeRepo();
+    git(repo, "checkout", "-q", "main");
+    git(repo, "checkout", "-q", "-b", "locks-only");
+    write(repo, "Cargo.lock", "one\n");
+    commit(repo, "lock only");
+    const runDir = prepareRun(repo, driftEnv(), "--base", "main", "--head", "locks-only");
+    assert.match(readRun(runDir, "prompt.md"), /<summarized-files>[\s\S]*A Cargo\.lock \+1 -0/);
+    assert.ok(existsSync(join(runDir, "claude-args")));
+    runCli(repo, driftEnv(), "drift", "verdict", "--run-dir", runDir);
+  });
+
+  test("a huge lock file does not count toward the ceiling", () => {
+    const { repo } = changeRepo();
+    write(repo, "go.sum", `${"module/path v1.0.0 h1:abcdefghijklmnopqrstuvwxyz0123456789=\n".repeat(Math.ceil((MAX_DIFF * 2) / 55))}`);
+    commit(repo, "huge lock");
+    const runDir = prepareRun(repo, driftEnv(), "--base", "main", "--head", "change");
+    assert.ok(readRun(runDir, "prompt.md").length < MAX_INLINE_DIFF);
+    runCli(repo, driftEnv(), "drift", "verdict", "--run-dir", runDir);
+  });
+
+  test("a diff over the ceiling is refused, never checked in part", () => {
+    const { repo } = changeRepo();
+    write(repo, "big.txt", "line of text\n".repeat(Math.ceil(MAX_DIFF / 13) + 100));
+    commit(repo, "too big");
+    const runDir = tempDir();
+    const result = runCli(repo, driftEnv(), "drift", "prepare", "--base", "main", "--head", "change", "--run-dir", runDir);
+    assert.equal(result.code, 2);
+    assert.match(result.stderr, new RegExp(`too large to check reliably: its diff is \\d+ characters with lock files summarized, over the ${MAX_DIFF}`));
+    assert.match(result.stderr, /Split it into smaller changes/);
+    assert.ok(!existsSync(runDir) || readdirSync(runDir).length === 0, "nothing of the run is left");
+  });
+
+  test("a diff just under the ceiling is prepared, as a file", () => {
+    const { repo } = changeRepo();
+    write(repo, "big.txt", "line of text\n".repeat(Math.floor((MAX_DIFF - 2000) / 14)));
+    commit(repo, "large but readable");
+    const runDir = prepareRun(repo, driftEnv(), "--base", "main", "--head", "change");
+    assert.ok(existsSync(join(runDir, "diff", "diff.patch")));
     runCli(repo, driftEnv(), "drift", "verdict", "--run-dir", runDir);
   });
 
@@ -431,6 +518,7 @@ describe("judging a run", () => {
     assert.match(result.stdout, /Reason: {5}a\\u001b\]0;title\\u0007b\\u000dc\\u009bd\\u202ee/);
     assert.match(result.stdout, /x\\u001b\[2Jy/);
     assert.equal(printable("tab\tand\nnewline stay"), "tab\tand\nnewline stay");
+    assert.equal(printable("\u200e\u200f\u061c"), "\\u200e\\u200f\\u061c");
   });
 
   test("an error result exits 2", () => {
@@ -566,7 +654,7 @@ describe("the local plug", () => {
     const [prep, judge] = result.calls;
     const runDir = prep[prep.indexOf("--run-dir") + 1];
     for (const call of [prep, judge]) {
-      assert.deepEqual(call.slice(0, 4), ["run", "--rm", "--network", "none"]);
+      assert.deepEqual(call.slice(0, 5), ["run", "--rm", "--init", "--network", "none"]);
       assert.ok(call.includes(`type=bind,source=${repo},target=${repo}`), "the repository is mounted at its own path");
       assert.ok(call.includes(`type=bind,source=${runDir},target=${runDir}`), "the run directory is mounted at its own path");
       assert.equal(call[call.indexOf("-u") + 1], `${process.getuid()}:${process.getgid()}`);

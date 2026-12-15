@@ -65,26 +65,35 @@ export function determineRange(root, args, env) {
 
   // GitLab merge request pipeline. The diff base is already the merge base.
   // In a merged results or merge train pipeline the commit is a merge of the
-  // source branch into the target branch, so the target branch's commit is
-  // the base: from the diff base, the target branch's own later commits would
-  // show up as part of the change.
+  // source branch into the target branch, so from the diff base the target
+  // branch's own later commits would show up as part of the change. The base
+  // is GitLab's pipeline base, which it documents as showing only the merge
+  // request's changes, or else the merge commit's first parent.
   const mrBase = env.CI_MERGE_REQUEST_DIFF_BASE_SHA;
   const commitSha = env.CI_COMMIT_SHA;
   if (mrBase && commitSha) {
     unshallow(root);
     const merged = env.CI_MERGE_REQUEST_EVENT_TYPE === "merged_result" || env.CI_MERGE_REQUEST_EVENT_TYPE === "merge_train";
     if (merged) {
-      const target = env.CI_MERGE_REQUEST_TARGET_BRANCH_SHA;
-      if (!target) {
+      const head = mustResolve(root, commitSha, "CI_COMMIT_SHA");
+      if (env.CI_MERGE_REQUEST_PIPELINE_BASE_SHA) {
+        return {
+          base: mustResolve(root, env.CI_MERGE_REQUEST_PIPELINE_BASE_SHA, "CI_MERGE_REQUEST_PIPELINE_BASE_SHA"),
+          head,
+          mode: "gitlab-merged-result",
+        };
+      }
+      const parents = git(root, ["rev-list", "--parents", "-n", "1", "--end-of-options", head])
+        .toString("utf-8")
+        .trim()
+        .split(" ")
+        .slice(1);
+      if (parents.length !== 2) {
         throw new DriftError(
-          `A ${env.CI_MERGE_REQUEST_EVENT_TYPE} pipeline without CI_MERGE_REQUEST_TARGET_BRANCH_SHA has no base to compare with.`,
+          `A ${env.CI_MERGE_REQUEST_EVENT_TYPE} pipeline's commit ${head} is not a merge of two commits, so it has no base to compare with.`,
         );
       }
-      return {
-        base: mustResolve(root, target, "CI_MERGE_REQUEST_TARGET_BRANCH_SHA"),
-        head: mustResolve(root, commitSha, "CI_COMMIT_SHA"),
-        mode: "gitlab-merged-result",
-      };
+      return { base: parents[0], head, mode: "gitlab-merged-result" };
     }
     return {
       base: mustResolve(root, mrBase, "CI_MERGE_REQUEST_DIFF_BASE_SHA"),

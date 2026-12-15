@@ -75,7 +75,7 @@ esac
 # itself, for example no daemon or an image that cannot be pulled; 126 and 127:
 # the command could not be run), which is reported and returned as 2.
 image() {
-    docker run --rm --network none -u "$(id -u):$(id -g)" -e HOME=/tmp "${mounts[@]}" "$@"
+    docker run --rm --init --network none -u "$(id -u):$(id -g)" -e HOME=/tmp "${mounts[@]}" "$@"
     local code=$?
     case "$code" in
         0 | 1 | 2) return "$code" ;;

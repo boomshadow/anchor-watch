@@ -16,7 +16,7 @@ shift
 workdir=
 while [ $# -gt 0 ]; do
     case "$1" in
-        --rm) shift ;;
+        --rm | --init) shift ;;
         --network | -u | -v | --mount) shift 2 ;;
         -w) workdir=$2; shift 2 ;;
         -e)

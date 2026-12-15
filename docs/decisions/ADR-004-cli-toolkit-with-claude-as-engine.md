@@ -28,7 +28,7 @@ Where `claude` runs is the only difference between environments:
 - **In CI**, `anchor-watch drift` runs all three steps inside the image, with the image's own `claude` and the pipeline's credential.
 - **On a developer's machine**, `bin/anchor-watch-local` runs steps 1 and 3 in the image and step 2 with the developer's own `claude` and its existing login. It is glue with no logic of its own: the image decides every argument, so the host script cannot drift from CI. It refuses a host `claude` older than the image's, and mounts the repository and the run directory at their own paths so every path means the same on both sides.
 
-The image ships Claude Code from `@anthropic-ai/claude-code`, whose only dependencies are its platform packages, each carrying the native binary. The Agent SDK, its in-process loop, and the `/node_modules` link that let copied runner scripts import it are gone; `claude` on `PATH` is a link to the platform package's binary, installed from the lockfile with its integrity hash and with no install script run.
+The image ships Claude Code from `@anthropic-ai/claude-code`, whose only dependencies are its platform packages, each carrying the native binary. The image carries neither the Agent SDK nor a `/node_modules` link for copied runner scripts to import; `claude` on `PATH` is a link to the platform package's binary, installed from the lockfile with its integrity hash and with no install script run.
 
 ### Rejected: the Agent SDK's in-process loop
 
@@ -49,7 +49,7 @@ It keeps one implementation, but every developer would have to create and store 
 - A local check uses the developer's own Claude quota and model default; `ANCHOR_WATCH_MODEL` sets the model in both places.
 - A developer's `claude` can be newer than the image's. The local plug accepts any version at least as new as the image's, so a Claude Code release that changes a flag the check relies on surfaces when the image moves to it.
 - Every other plug — a CI/CD component, a pre-commit hook, an agent plugin — uses the same split, so none of them carries logic of its own.
-- The image no longer serves runner scripts copied into repositories: those import the Agent SDK, which it no longer contains. Repositories that copied the runner stay on an older image until they move to a plug.
+- The image does not serve runner scripts copied into repositories: those import the Agent SDK, which it does not contain. Repositories that copied the runner stay on a 4.x image until they move to a plug.
 
 ## Related Artifacts
 

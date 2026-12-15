@@ -14,7 +14,7 @@ SPEC-000 requires drift detection on every change. `anchor-watch drift` is that 
 | Command | Does | Exit codes |
 |---|---|---|
 | `anchor-watch drift [--base <rev> --head <rev>] [--run-dir <dir>]` | Prepares a run, runs the image's `claude` in it, and judges the output. The CI one-shot. | 0 no drift; 1 drift; 2 no verdict |
-| `anchor-watch drift prepare [--base <rev> --head <rev>] [--run-dir <dir>]` | Writes a run directory and prints its path | 0 prepared; 2 cannot prepare |
+| `anchor-watch drift prepare [--base <rev> --head <rev>] [--run-dir <dir>]` | Writes a run directory and prints its path | 0 prepared; 2 cannot prepare, including a change too large to check |
 | `anchor-watch drift verdict --run-dir <dir>` | Judges `claude`'s output for a run, prints the findings, and removes the run | 0 no drift; 1 drift; 2 no verdict |
 
 `--base` and `--head` go together; one without the other is a usage error. An option with no value, an unknown option, or `drift verdict` without `--run-dir` is a usage error. Usage errors exit 2, as for every `anchor-watch` command (SPEC-001).
@@ -29,7 +29,7 @@ The check compares a **base** commit with a **head** commit. The first rule that
 
 1. **Explicit.** `--base` and `--head`, each resolved to a commit. They are used as given, with no merge base taken. A name that does not resolve to a commit exits 2.
 2. **GitLab merge request pipeline** (`CI_MERGE_REQUEST_DIFF_BASE_SHA` and `CI_COMMIT_SHA` are set). A shallow clone is deepened first.
-   - In a **merged results** or **merge train** pipeline (`CI_MERGE_REQUEST_EVENT_TYPE` is `merged_result` or `merge_train`), the pipeline's commit merges the source branch into the target branch. The base is the target branch's commit (`CI_MERGE_REQUEST_TARGET_BRANCH_SHA`) and the head is that merge commit, so the diff is exactly what the merge request adds; from the diff base, the target branch's own later commits would show up as part of the change. Without `CI_MERGE_REQUEST_TARGET_BRANCH_SHA` it exits 2.
+   - In a **merged results** or **merge train** pipeline (`CI_MERGE_REQUEST_EVENT_TYPE` is `merged_result` or `merge_train`), the pipeline's commit merges the source branch into the target branch, so from the diff base the target branch's own later commits would show up as part of the change. The head is that merge commit, and the base is `CI_MERGE_REQUEST_PIPELINE_BASE_SHA` when GitLab sets it (GitLab documents it as showing only the merge request's changes), else the merge commit's first parent. A pipeline commit that is not a merge of two commits, with no pipeline base given, exits 2.
    - Otherwise the base is the merge request's diff base and the head is the pipeline's commit.
 3. **GitLab branch pipeline on a branch other than the default** (`CI_COMMIT_BRANCH`, `CI_DEFAULT_BRANCH` and `CI_COMMIT_SHA` are set, and the branch is not the default). This is how a pull mirror of a repository hosted elsewhere runs CI: it has branches and no merge requests. The clone is deepened, the default branch is fetched, and the base is the merge base of the default branch and the head, never the default branch's tip, whose later commits would otherwise show up reversed. A default branch name with characters other than letters, digits, `.`, `_`, `/` and `-` exits 2.
 4. **GitHub `pull_request` event** (`GITHUB_EVENT_NAME` is `pull_request`, and `GITHUB_EVENT_PATH` names the event payload). The head is the pull request's head commit and the base is the merge base of its base commit and its head. Commits missing from the clone are fetched. A payload without both commits exits 2. A `pull_request_target` event is **not** served: such a workflow runs with the base repository's secrets on a change that may come from a fork, which is the one place a drift check must not run. It falls to the next rule.
@@ -56,7 +56,7 @@ Only committed content is checked. A change that is edited or staged but not com
 
 `claude-output.json`, `claude`'s standard output, is written by whatever runs `claude`.
 
-When the two commits have no difference, the run holds only `meta.json`, nothing is given to `claude`, and the verdict is "Empty diff — nothing to check." with exit 0.
+When the two commits have no difference, the run holds only `meta.json`, nothing is given to `claude`, and the verdict is "Empty diff — nothing to check." with exit 0. A change that touches only lock files is not empty: it is checked, with its summary.
 
 When preparing fails, `prepare` removes whatever it wrote and exits 2.
 
@@ -66,15 +66,31 @@ The diff runs from the base commit to the head commit. It does not depend on the
 
 A diff of up to 200,000 characters is put in the prompt between `<diff>` tags. A larger one goes to `diff/diff.patch`, and the prompt names the file and its line count, says it is not part of the repository and never a subject of findings, tells the agent to read all of it before concluding, and carries the diff's `--stat` and `--name-status` instead. Any closing tag inside the text is escaped, so repository content cannot end its block.
 
+### Lock Files
+
+Generated and lock files are summarized, not diffed. A changed file whose name is exactly one of these, at any depth, is left out of the diff: `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `bun.lockb`, `uv.lock`, `poetry.lock`, `Pipfile.lock`, `Cargo.lock`, `go.sum`, `Gemfile.lock`, `composer.lock`, `flake.lock`, `packages.lock.json`, `gradle.lockfile`, `mix.lock`, `pubspec.lock`, `Package.resolved` and `.terraform.lock.hcl`. A file that only shares an extension or part of a name, such as `deps.lock` or `yarn.lock.orig`, is diffed as usual.
+
+The prompt carries a `<summarized-files>` block instead: one line per file, with its status, path and lines added and removed (`M package-lock.json +120 -30`; `-` for a binary file), and a note that each is readable in full in the head and base exports. A lock file's content is noise to a drift check, and a large one would crowd out the rest of the change. Leaving lock files out by default follows the local drift check contributed by wiwa5607.
+
+### The Ceiling
+
+A check never gives a verdict on a diff the agent cannot read in full. When the diff, after lock files are summarized, is over **250,000 characters**, `prepare` exits 2 with a message that the change is too large to check reliably and should be split, and nothing reaches `claude`.
+
+The number comes from measurement, with these assumptions:
+
+- **Characters per token: 3.1.** Measured on diff text with two Claude models, where 60,000 characters of a diff came to about 19,300 tokens on each. So 250,000 characters is about 81,000 tokens, a little more when the agent reads a file, since each line it reads carries a line number.
+- **Context window: 200,000 tokens.** The models measured as the defaults for a CI token and for a developer's login report 1,000,000, but `ANCHOR_WATCH_MODEL`, or another provider, can select a model with 200,000. The ceiling holds for the smallest, which leaves well over half the window for the instructions, SPEC-000, the indexes, the documents the agent opens and its answer, below the point where Claude Code starts compacting a conversation.
+
 ### The Exports
 
 `head/` and `base/` hold the committed files of the head and base commits, exactly as committed:
 
-- They are written through a private index file, so the repository's own index, working tree and worktree list are untouched, and no hook runs.
+- They are written through a private index file, so the repository's own index, working tree and worktree list are untouched. No hook runs, and no fsmonitor program the repository's configuration names: every git command anchor-watch runs turns `core.fsmonitor` off.
 - The repository's attributes are ignored, so no filter, encoding or line-ending conversion changes a file.
 - A symbolic link is written as a file holding its target, as git does without symlink support, so nothing in an export points outside it.
 - Submodule content is absent.
 - They are plain directories, not git work trees: the agent has no git, and nothing in them reaches the repository's git directory.
+- On a case-insensitive filesystem, two committed paths that differ only in case land on the same file in an export; the diff still shows both.
 
 ### The Prompt
 
@@ -155,4 +171,4 @@ The plug exits only 0, 1 or 2. Missing `docker`, a working directory outside a g
 - ADR-004 — the image as a CLI toolkit, with `claude` as the engine
 - ADR-005 — where the detector's instructions come from
 - SPEC-001 — the `anchor-watch` command and its exit-code convention
-- Tests live in `test/drift.test.mjs`, which runs with a stub `claude` and a stub `docker` from `test/stubs/`, so no model is called: choosing the commits in every environment, the run directory, both exports, the arguments, the base-commit additions, large diffs, every verdict case, printing, cleanup, the one-shot and the local plug. `test/claude-args.test.mjs` runs the image's real `claude` with the exact prepared arguments and no credential, so a Claude Code release that rejects one of them fails the image's build.
+- Tests live in `test/drift.test.mjs`, which runs with a stub `claude` and a stub `docker` from `test/stubs/`, so no model is called: choosing the commits in every environment, the run directory, both exports, the arguments, the base-commit additions, large diffs, the lock-file summary, the ceiling, every verdict case, printing, cleanup, the one-shot and the local plug. `test/claude-args.test.mjs` runs the image's real `claude` with the exact prepared arguments and no credential, so a Claude Code release that rejects one of them fails the image's build.

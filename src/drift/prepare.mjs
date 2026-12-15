@@ -28,6 +28,44 @@ const ADDITIONS_MAX_BYTES = 64 * 1024;
 // Diffs above this many characters are written to a file instead of inlined.
 export const MAX_INLINE_DIFF = 200_000;
 
+// The most diff, in characters after lock files are summarized, a check reads.
+// Above it prepare refuses, because the model cannot be relied on to read it
+// all: about 81,000 tokens at the measured 3.1 characters per token, which
+// leaves most of a 200,000-token context window, the smallest a run may get,
+// for the instructions, SPEC-000, the indexes, the documents the agent opens
+// and its answer (SPEC-002, "The Ceiling").
+export const MAX_DIFF = 250_000;
+
+// Generated and lock files, by exact file name at any depth. A change to one
+// is summarized in one line instead of diffed: its content is noise to a drift
+// check, and large enough to crowd out the rest of the change.
+export const LOCK_FILES = [
+  "package-lock.json",
+  "npm-shrinkwrap.json",
+  "pnpm-lock.yaml",
+  "yarn.lock",
+  "bun.lock",
+  "bun.lockb",
+  "uv.lock",
+  "poetry.lock",
+  "Pipfile.lock",
+  "Cargo.lock",
+  "go.sum",
+  "Gemfile.lock",
+  "composer.lock",
+  "flake.lock",
+  "packages.lock.json",
+  "gradle.lockfile",
+  "mix.lock",
+  "pubspec.lock",
+  "Package.resolved",
+  ".terraform.lock.hcl",
+];
+
+// Pathspecs naming the lock files anywhere in the repository, to include them
+// or to leave them out.
+const lockPathspecs = (magic) => LOCK_FILES.map((name) => `:(top,glob${magic})**/${name}`);
+
 // The agent's whole tool set (ADR-003): reading, finding and searching files.
 // No shell, so no git: approving read-only git commands by prefix also approved
 // options that write files.
@@ -155,7 +193,18 @@ function wrap(tag, text) {
   return [`<${tag}>`, text.replaceAll(`</${tag}>`, `<\\/${tag}>`), `</${tag}>`].join("\n");
 }
 
-export function buildPrompt({ base, head, baseDir, diff, diffFile, stat, nameStatus }) {
+// The summary of changed lock files: one line each, status, path and line
+// counts, with where to read them in full.
+export function lockSummary(entries, baseDir) {
+  if (entries.length === 0) return "";
+  return [
+    "These generated or lock files changed. Their content is left out of the diff; each is readable in full in your working directory (after the change) and under " +
+      `${baseDir} (before it).`,
+    ...entries.map((e) => `${e.status} ${e.path} +${e.added} -${e.deleted}`),
+  ].join("\n");
+}
+
+export function buildPrompt({ base, head, baseDir, diff, diffFile, stat, nameStatus, summary = "" }) {
   const preamble = [
     `Analyze the diff of ${base}..${head} for drift against the project's specs, ADRs, tests, and navigation aids.`,
     "",
@@ -172,7 +221,8 @@ export function buildPrompt({ base, head, baseDir, diff, diffFile, stat, nameSta
     "- Any denied tool call fails this run, even if you then read the same thing another way.",
     "",
   ];
-  if (!diffFile) return [...preamble, wrap("diff", diff), ""].join("\n");
+  const summarized = summary === "" ? [] : ["", wrap("summarized-files", summary)];
+  if (!diffFile) return [...preamble, wrap("diff", diff), ...summarized, ""].join("\n");
   return [
     ...preamble,
     `The diff is too large to include here (${diff.length} characters). The full diff is in ${diffFile.path} (${diffFile.lines} lines).`,
@@ -182,6 +232,7 @@ export function buildPrompt({ base, head, baseDir, diff, diffFile, stat, nameSta
     wrap("diff-stat", stat),
     "",
     wrap("diff-name-status", nameStatus),
+    ...summarized,
     "",
   ].join("\n");
 }
@@ -235,6 +286,26 @@ function exportCommit(root, commit, dir, attrSource, indexFile) {
   mkdirSync(dir, { recursive: true });
 }
 
+// The lock files the change touches: { status, path, added, deleted } each,
+// with line counts as git reports them ("-" for a binary file).
+function changedLockFiles(root, attrSource, range) {
+  const spec = ["--", ...lockPathspecs("")];
+  const fields = (args) => git(root, diffArgs(attrSource, "--no-renames", "-z", ...args, range.base, range.head, ...spec))
+    .toString("utf-8")
+    .split("\0");
+  const statuses = new Map();
+  const nameStatus = fields(["--name-status"]);
+  for (let i = 0; i + 1 < nameStatus.length; i += 2) statuses.set(nameStatus[i + 1], nameStatus[i]);
+  const entries = [];
+  for (const record of fields(["--numstat"])) {
+    if (record === "") continue;
+    const [added, deleted, ...rest] = record.split("\t");
+    const path = rest.join("\t");
+    entries.push({ status: statuses.get(path) ?? "M", path, added, deleted });
+  }
+  return entries;
+}
+
 /**
  * Prepares a run. Returns { runDir, empty } and writes everything to the run
  * directory; on any failure it removes what it created and rethrows.
@@ -252,8 +323,18 @@ export function prepare({ cwd, runDir, base, head, env }) {
 
   try {
     const attrSource = emptyTree(root);
-    const diff = git(root, diffArgs(attrSource, range.base, range.head)).toString("utf-8").replace(/\n$/, "");
-    if (diff === "") {
+    const diff = git(root, diffArgs(attrSource, range.base, range.head, "--", ".", ...lockPathspecs(",exclude")))
+      .toString("utf-8")
+      .replace(/\n$/, "");
+    const locks = changedLockFiles(root, attrSource, range);
+    const summary = lockSummary(locks, file(RUN_FILES.base));
+    if (diff.length + summary.length > MAX_DIFF) {
+      throw new DriftError(
+        `The change is too large to check reliably: its diff is ${diff.length + summary.length} characters with lock ` +
+          `files summarized, over the ${MAX_DIFF} a drift check reads in full. Split it into smaller changes.`,
+      );
+    }
+    if (diff === "" && locks.length === 0) {
       writeFileSync(file(RUN_FILES.meta), `${JSON.stringify({ ...meta, empty: true })}\n`);
       return { runDir: dir, empty: true };
     }
@@ -278,7 +359,7 @@ export function prepare({ cwd, runDir, base, head, env }) {
     writeFileSync(systemPromptPath, systemPrompt(readAdditions(root, range.base)));
     writeFileSync(
       file(RUN_FILES.prompt),
-      buildPrompt({ base: range.base, head: range.head, baseDir: file(RUN_FILES.base), diff, diffFile, stat, nameStatus }),
+      buildPrompt({ base: range.base, head: range.head, baseDir: file(RUN_FILES.base), diff, diffFile, stat, nameStatus, summary }),
     );
     writeFileSync(file(RUN_FILES.schema), SCHEMA_TEXT);
     const args = claudeArgs({ systemPromptPath, readDirs, model: env.ANCHOR_WATCH_MODEL || null });

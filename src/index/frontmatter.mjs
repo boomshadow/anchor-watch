@@ -140,6 +140,15 @@ export function parseFrontmatter(lines) {
   return fields;
 }
 
+/**
+ * True when `text` holds a character this reader rejects anywhere in a
+ * document, such as a control character, a lone surrogate or U+FFFE, so no
+ * document could hold it.
+ */
+export function hasUnreadableCharacter(text) {
+  return NON_PRINTABLE.test(text);
+}
+
 /** True when a scalar or sequence item is plain text YAML would read as a non-string. */
 export function isNonString(scalar) {
   return scalar.plain === true && NON_STRING.test(scalar.value);

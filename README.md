@@ -330,6 +330,28 @@ installed in the repository: no Python, no YAML library, no git.
 tree, so a hook can judge exactly what is pushed. The frontmatter it accepts, the format it writes and its
 exit codes are specified in [SPEC-001](docs/specs/SPEC-001-index-generation.md).
 
+A repository that adds its own frontmatter field under SPEC-000 can have the generator require it and
+show it, by declaring it in `.anchor-watch/index.json`. Each field has a fixed list of allowed values,
+and gets a column after Status:
+
+```json
+{
+  "decisions": {
+    "fields": [
+      { "name": "signoff", "column": "Signoff", "values": ["pending", "approved"] }
+    ]
+  }
+}
+```
+
+Every ADR must then carry `signoff: pending` or `signoff: approved`, and `docs/decisions/INDEX.md` is
+headed `| Number | Title | Description | Status | Signoff | Tags |`. `specs` declares fields for specs the
+same way; they do not apply to SPEC-000, which stays a verbatim copy of the framework, and its cells are
+empty. The file is read from the same tree as the documents, the working tree or the commit `--ref`
+names, so every plug sees it. An unknown key, an unusable name, column or value, or an unreadable file
+exits 2. Without it, the indexes are exactly as described above. [SPEC-001](docs/specs/SPEC-001-index-generation.md) specifies the file,
+and [ADR-010](docs/decisions/ADR-010-declared-index-fields.md) says why it works this way.
+
 ### Moving from a copied runner
 
 A repository that copied the drift detector's runner script, its instructions and the index generators
@@ -343,7 +365,9 @@ moves to the plugs once:
    rules in `.anchor-watch/instructions.md`. Merge that first: it applies from the base commit. Then delete
    the copy.
 3. Replace the index validation jobs with the `index-check` component, and regenerate both indexes once
-   with `anchor-watch index`: its first line names the new generator.
+   with `anchor-watch index`: its first line names the new generator. If your copied generator required
+   extra frontmatter fields, such as an ADR sign-off state, declare them in
+   [`.anchor-watch/index.json`](#indexes) first, so the generator enforces them and keeps their columns.
 4. Include `drift-check`, with `branch_pipelines: true` if the project has no merge requests, and give
    its job what the old job gave Claude. Set a stored [credential](#authentication) as a masked,
    unprotected variable. Put the old job's runner `tags:` and provider `variables:` in a job named
@@ -415,7 +439,7 @@ components' Catalog version and the version every plug names are the same string
 
 - **MAJOR**: anything a consumer must change by hand — a component's inputs or job names, the
   `anchor-watch` command's options or exit codes, the drift verdict format, the path of
-  `.anchor-watch/instructions.md`, the index format, a Node major, or a tool removed from the image
+  `.anchor-watch/instructions.md`, the path or shape of `.anchor-watch/index.json`, the index format, a Node major, or a tool removed from the image
 - **MINOR**: a new capability, or a change to the drift detector's default instructions
 - **PATCH**: fixes, and base image, Claude Code, dependency and `apk` refreshes
 

@@ -69,8 +69,12 @@ const INDEX_USAGE = `Usage: anchor-watch index [--check [--ref <ref>]]
   --check --ref <ref>   Check the commit <ref>, read from git objects, instead of
                         the working tree
 
+Fields a repository requires beyond the built-in four, and their columns, are
+declared in .anchor-watch/index.json, read from the same tree as the documents.
+
 Exit codes: 0 up to date or written, 1 stale or missing (--check),
-2 an index cannot be produced (invalid frontmatter, usage, git error).`;
+2 an index cannot be produced (invalid frontmatter or configuration, usage,
+git error).`;
 
 function version() {
   try {

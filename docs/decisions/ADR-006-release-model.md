@@ -23,7 +23,7 @@ The security scans of a release run against the image the release would publish.
 
 **One version.** A release is a semantic-version git tag without a `v`. It is the image's Docker Hub tag, the version under which the components are published to the CI/CD Catalog, the version the GitHub and GitLab releases carry, and the version every plug names. What counts as major, minor or patch is set by what a consumer has to change:
 
-- **Major**: anything a consumer must change by hand — a component's inputs or job names, the `anchor-watch` command's options or exit codes, the verdict format, the path of the repository's additional instructions, the index format, or a tool removed from the image.
+- **Major**: anything a consumer must change by hand — a component's inputs or job names, the `anchor-watch` command's options or exit codes, the verdict format, the path of the repository's additional instructions, the path or shape of its index configuration, the index format, or a tool removed from the image.
 - **Minor**: a new capability, and any change to the drift detector's default instructions, since that can change findings.
 - **Patch**: fixes, and dependency, Claude Code and base-image refreshes.
 

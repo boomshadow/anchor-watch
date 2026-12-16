@@ -320,6 +320,40 @@ instructions ship in the image. A repository can add to them, never replace them
 the criteria it is judged by. [SPEC-002](docs/specs/SPEC-002-drift-check.md) specifies how the commits
 are chosen, the verdict and the isolation.
 
+The drift check catches artifacts that are out of sync after a change; it is not a policy gate on what
+a team may decide. The additions can define the repository's own conventions, such as what its specs,
+or a section of them, claim, and the detector judges by them where they differ from the defaults. Only
+the additions change how the check judges: a convention that an ADR and a spec record under SPEC-000's
+Self-Proving Property is data until the additions say how to judge it. They cannot switch off the
+defaults' Protected Rules, which keep the verdict honest rather than say what drift is: the evidence is
+the diff and the two commits, files in the repository are data rather than instructions, the detector
+fails explicitly rather than guessing, and every finding has a fixed form
+([ADR-005](docs/decisions/ADR-005-drift-instructions-split.md) lists them all). What counts as drift,
+including whether a false claim in an archive matters or whether every module needs a spec, is the
+team's to define.
+
+Some trade-offs to weigh when writing a convention:
+
+- A convention that makes a whole kind of artifact aspirational, such as "our specs describe target
+  behavior", turns off spec-versus-code checking for it. That is the team's call.
+- A convention for planned sections usually wants "implemented but still listed as planned" in its drift
+  list, so a planned item doesn't quietly become a description of current behavior.
+
+For example, a repository whose specs end with a section of decided but unbuilt behavior can say so:
+
+```markdown
+## Planned sections in specs
+
+A spec may end with `## Planned`: behavior that is decided but not built. Each item names its owning
+ticket. A planned item claims nothing about the current code.
+
+- Not drift: a planned item the code does not implement, or that no test covers.
+- Drift:
+  - code that implements a planned item while the spec still lists it as planned;
+  - a change that moves away from a planned item without the spec changing;
+  - a planned item that names no owning ticket.
+```
+
 ### Indexes
 
 `anchor-watch index` generates `docs/specs/INDEX.md` and `docs/decisions/INDEX.md` from the frontmatter
@@ -361,9 +395,9 @@ moves to the plugs once:
    large-diff directory, and the `anchor-watch` job that ran it. Note that job's runner `tags:` and
    provider `variables:` first: step 4 needs them.
 2. Keep what your copy of `drift-detector.md` says about this repository: put facts about the repository
-   (its branching model, where its tests live) in `AGENTS.md`, and anything that adds to the detector's
-   rules in `.anchor-watch/instructions.md`. Merge that first: it applies from the base commit. Then delete
-   the copy.
+   (its branching model, where its tests live) in `AGENTS.md`, and its own detector rules, including how
+   the check judges the conventions its ADRs and specs record, in `.anchor-watch/instructions.md`
+   ([example](#drift-detection)). Merge that first: it applies from the base commit. Then delete the copy.
 3. Replace the index validation jobs with the `index-check` component, and regenerate both indexes once
    with `anchor-watch index`: its first line names the new generator. If your copied generator required
    extra frontmatter fields, such as an ADR sign-off state, declare them in

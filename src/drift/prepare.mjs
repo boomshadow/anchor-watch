@@ -18,6 +18,11 @@ import { cleanup } from "./verdict.mjs";
 
 const HERE = new URL(".", import.meta.url);
 export const INSTRUCTIONS = readFileSync(new URL("instructions.md", HERE), "utf-8");
+
+// The names of the rules under the instructions' "Protected Rules" heading,
+// which the repository's additions cannot switch off (ADR-005). The additions'
+// heading names them, so it and the instructions never disagree.
+export const PROTECTED_RULES = protectedRules(INSTRUCTIONS);
 export const SCHEMA_TEXT = readFileSync(new URL("verdict.schema.json", HERE), "utf-8");
 export const SCHEMA = JSON.parse(SCHEMA_TEXT);
 
@@ -117,6 +122,13 @@ export function claudeArgs({ systemPromptPath, readDirs, model }) {
   return args;
 }
 
+function protectedRules(instructions) {
+  const section = instructions.split(/^## Protected Rules$/m)[1]?.split(/^## /m)[0] ?? "";
+  const names = [...section.matchAll(/^- \*\*(.+?)\*\*:/gm)].map((match) => match[1]);
+  if (names.length === 0) throw new Error("instructions.md has no Protected Rules.");
+  return names;
+}
+
 /** The instructions, with the repository's additions from the base commit appended. */
 export function systemPrompt(additions) {
   if (additions === null) return INSTRUCTIONS;
@@ -126,8 +138,11 @@ export function systemPrompt(additions) {
     "## Additions From This Repository",
     "",
     `The repository adds the instructions below, read from \`${ADDITIONS_PATH}\` as it is on the base commit. ` +
-      "They add to the instructions above and never replace or relax them; where the two disagree, the " +
-      "instructions above win.",
+      "They cannot switch off or override the Protected Rules " +
+      `(${PROTECTED_RULES.join("; ")}): where an addition conflicts with one, the Protected Rule wins. ` +
+      "Within those, they may define this repository's own conventions, including what a kind of artifact, " +
+      "or a section of one, claims and how drift in it is judged, and a convention wins where it disagrees " +
+      "with the rest of the instructions above, Discovery and Evaluation included.",
     "",
     additions.trimEnd(),
     "",

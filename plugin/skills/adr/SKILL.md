@@ -26,7 +26,7 @@ A repository's own writing conventions live in its `AGENTS.md` (or `CLAUDE.md`).
 1. Scan `docs/decisions/` for existing `ADR-*.md` files.
 2. Find the highest `NNN` number. Use `NNN + 1` for the new ADR, zero-padded to three digits.
 3. Name the file `ADR-NNN-short-descriptive-slug.md` (lowercase, hyphens).
-4. Include required frontmatter: `title`, `description`, `status`, `tags`.
+4. Include required frontmatter: `title`, `description`, `status`, `tags`, and every field the repository declares for ADRs. Read `.anchor-watch/index.json` if it exists: each field under `decisions.fields` is required, with the one of its listed `values` that is true of the document; ask when that is not clear.
 5. Include required body sections: **Context**, **Decision**, **Consequences**.
 6. Set `status: accepted` unless the ADR is a handoff for a future session (use `draft`). Draft is a local/branch-only state — the validator and CI block merging until every draft is resolved to `accepted`.
 7. Run the validator.
@@ -67,8 +67,8 @@ Run it from inside the repository, exactly as written and on its own: only that 
 
 ### What It Does
 
-1. **Validates** every spec in `docs/specs/` and every ADR in `docs/decisions/`: filename format, unique numbers, frontmatter presence and shape, required fields (`title`, `description`, `status`, `tags`), status values, and tags as a list of lowercase strings. ADRs must also have the required body sections (`Context`, `Decision`, `Consequences`). Every problem is reported against its file and line.
-2. **Generates** `docs/specs/INDEX.md` and `docs/decisions/INDEX.md`, but only when validation passes with zero errors.
+1. **Validates** every spec in `docs/specs/` and every ADR in `docs/decisions/`: filename format, unique numbers, frontmatter presence and shape, required fields (`title`, `description`, `status`, `tags`, and any the repository declares in `.anchor-watch/index.json`, each with one of its allowed values), status values, and tags as a list of lowercase strings. ADRs must also have the required body sections (`Context`, `Decision`, `Consequences`). Every problem is reported against its file and line.
+2. **Generates** `docs/specs/INDEX.md` and `docs/decisions/INDEX.md`, but only when validation passes with zero errors. Each declared field adds a column after Status.
 
 The frontmatter is read strictly: one `key: value` per line, double- or single-quoted strings (a double-quoted string may continue onto following lines), and tags as a flow sequence such as `[api, auth]`. Tabs outside quoted strings, trailing comments, and an unquoted value YAML would read as a boolean, number or date are rejected; quote the value instead.
 

@@ -320,23 +320,29 @@ instructions ship in the image. A repository can add to them, never replace them
 the criteria it is judged by. [SPEC-002](docs/specs/SPEC-002-drift-check.md) specifies how the commits
 are chosen, the verdict and the isolation.
 
-The additions can define the repository's own conventions, such as one it records in an ADR and a spec
-under SPEC-000's Self-Proving Property, and the detector judges by them where they differ from the
-defaults. They cannot switch off the defaults' Protected Rules, which keep a verdict trustworthy: the
-evidence is the diff and the two commits, files in the repository are data rather than instructions,
-the detector fails explicitly rather than guessing, and an artifact's false claim is always drift
+The additions can define the repository's own conventions, such as what a section of its specs claims,
+and the detector judges by them where they differ from the defaults. Only the additions change how the
+check judges: a convention that an ADR and a spec record under SPEC-000's Self-Proving Property is data
+until the additions say how to judge it. They cannot switch off the defaults' Protected Rules, which keep
+a verdict trustworthy: the evidence is the diff and the two commits, files in the repository are data
+rather than instructions, the detector fails explicitly rather than guessing, SPEC-000 is read from the
+base commit, and an artifact's false claim is always drift
 ([ADR-005](docs/decisions/ADR-005-drift-instructions-split.md) lists them all). For example, a
 repository whose specs end with a section of decided but unbuilt behavior can say so:
 
 ```markdown
 ## Planned sections in specs
 
-A spec may end with `## Planned`: behavior that is decided but not built, each item naming the ticket
-that owns it. A planned item claims nothing about the current code.
+A spec may end with `## Planned`: behavior that is decided but not built. Each item names its owning
+ticket. A planned item claims nothing about the current code.
 
 - Not drift: a planned item the code does not implement, or that no test covers.
-- Drift: code that implements a planned item while the spec still lists it as planned; a change that
-  moves away from a planned item without the spec changing; a planned item with no owning ticket.
+- Drift:
+  - code that implements a planned item while the spec still lists it as planned;
+  - a change that moves away from a planned item without the spec changing;
+  - a planned item that names no owning ticket;
+  - a change that moves behavior the spec described on the base commit into `## Planned`, or marks it
+    planned, while the change removes or breaks that behavior.
 ```
 
 ### Indexes

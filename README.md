@@ -336,15 +336,20 @@ A repository that copied the drift detector's runner script, its instructions an
 moves to the plugs once:
 
 1. Delete the copied runner (`.claude/agents/scripts/ci-drift-detector.mjs`), its gitignore entry for the
-   large-diff directory, and the `anchor-watch` job that ran it.
+   large-diff directory, and the `anchor-watch` job that ran it. Note that job's runner `tags:` and
+   provider `variables:` first: step 4 needs them.
 2. Keep what your copy of `drift-detector.md` says about this repository: put facts about the repository
    (its branching model, where its tests live) in `AGENTS.md`, and anything that adds to the detector's
    rules in `.anchor-watch/instructions.md`. Merge that first: it applies from the base commit. Then delete
    the copy.
 3. Replace the index validation jobs with the `index-check` component, and regenerate both indexes once
    with `anchor-watch index`: its first line names the new generator.
-4. Include `drift-check`, with `branch_pipelines: true` if the project has no merge requests, and set the
-   [credential](#authentication) as a masked, unprotected variable.
+4. Include `drift-check`, with `branch_pipelines: true` if the project has no merge requests, and give
+   its job what the old job gave Claude. Set a stored [credential](#authentication) as a masked,
+   unprotected variable. Put the old job's runner `tags:` and provider `variables:` in a job named
+   `anchor-watch` after the include, which GitLab merges into the component's job
+   ([Amazon Bedrock](#amazon-bedrock) shows one). Dropped with the old job, they leave the check with
+   no credentials, and it exits 2 on the next merge request.
 
 ### Authentication
 
@@ -376,10 +381,31 @@ can push branches ([CI/CD variable security](https://docs.gitlab.com/ci/variable
 Choose the model deliberately. It decides both the quality of drift detection and what each run
 costs.
 
+None of the three is a secret, so on GitLab they can be plain job `variables:`. Set them in a job named
+`anchor-watch` after the include, which GitLab merges into the component's job, together with the
+runner `tags:`:
+
+```yaml
+include:
+  - component: gitlab.com/boomshadow-dev/anchor-watch/drift-check@<version>
+
+anchor-watch:
+  tags: [<a tag of the runners with AWS credentials>]
+  variables:
+    CLAUDE_CODE_USE_BEDROCK: "1"
+    AWS_REGION: <region>
+    ANTHROPIC_MODEL: <inference profile ID or ARN>
+```
+
+Project CI/CD variables work too, and need no masking for these three.
+
 Claude Code resolves AWS credentials through the standard AWS SDK credential chain, so use whatever
 your runners already provide: GitLab OIDC, EKS Pod Identity or IRSA on Kubernetes runners, or static
-keys. The IAM permissions it needs are listed in
-[Claude Code on Amazon Bedrock](https://code.claude.com/docs/en/amazon-bedrock#iam-configuration).
+keys. When the runner supplies them, as Pod Identity and IRSA do, choosing the runner is choosing the
+credentials: the job must run on the pool that has them, and its `tags:` are what put it there. On any
+other runner the job has no credentials and exits 2. Static keys are secrets: store them as masked,
+unprotected variables, as for a [subscription token](#claude-subscription). The IAM permissions Claude
+Code needs are listed in [Claude Code on Amazon Bedrock](https://code.claude.com/docs/en/amazon-bedrock#iam-configuration).
 
 ## Versioning
 

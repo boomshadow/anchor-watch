@@ -1,6 +1,6 @@
 ---
 title: "Integrations"
-description: "Behavioral expectations for the plugs that run anchor-watch where a repository works: the GitLab CI/CD components drift-check (job anchor-watch, anchor-watch drift) and index-check (job index-check, anchor-watch index --check), their stage and image inputs, drift-check's branch_pipelines and skip_renovate inputs, rules (once per change; merge request pipelines only by default), credential and overrides; the GitHub Actions drift-check and index-check, Docker actions running the same commands in pull_request workflows, with fetch-depth: 0 required, a fork's pull request skipped, the job's own checkout trusted for git, Dependabot and required checks; using them from another GitLab instance by mirror or with include: remote and include: cache; the Claude Code plugin anchored-development and its marketplace anchor-watch, with the spec, adr and drift-check skills run through the plugin's own local plug, and how a user or a repository enables it at a pinned version; the Renovate preset that offers only released versions and updates URLs, image inputs and a pinned plugin marketplace; the version literal every plug carries and scripts/version.sh that keeps it in step with the release tag; and how this repository's own pipeline tests its components. The local plug is specified in SPEC-002."
+description: "Behavioral expectations for the plugs that run anchor-watch where a repository works: the GitLab CI/CD components drift-check (job anchor-watch, anchor-watch drift) and index-check (job index-check, anchor-watch index --check), their stage and image inputs, drift-check's branch_pipelines and skip_renovate inputs, rules (once per change; merge request pipelines only by default), credentials, stored or supplied by the runner its tags choose, and overrides; the GitHub Actions drift-check and index-check, Docker actions running the same commands in pull_request workflows, with fetch-depth: 0 required, a fork's pull request skipped, the job's own checkout trusted for git, Dependabot and required checks; using them from another GitLab instance by mirror or with include: remote and include: cache; the Claude Code plugin anchored-development and its marketplace anchor-watch, with the spec, adr and drift-check skills run through the plugin's own local plug, and how a user or a repository enables it at a pinned version; the Renovate preset that offers only released versions and updates URLs, image inputs and a pinned plugin marketplace; the version literal every plug carries and scripts/version.sh that keeps it in step with the release tag; and how this repository's own pipeline tests its components. The local plug is specified in SPEC-002."
 status: accepted
 tags: [integrations, plugs, gitlab, ci-components, catalog, include-remote, github-actions, forks, renovate, versioning, release, local-plug, claude-code, plugin, marketplace, skills]
 ---
@@ -72,13 +72,15 @@ A project whose own `workflow:` rules never create merge request pipelines, whil
 
 ### Credential
 
-`drift-check` needs one of:
+`drift-check` runs Claude Code with the job's environment (SPEC-002), and needs one of:
 
 - `CLAUDE_CODE_OAUTH_TOKEN`, a Claude subscription token from `claude setup-token`;
 - `ANTHROPIC_API_KEY`;
-- a cloud provider's variables, such as `CLAUDE_CODE_USE_BEDROCK` with the provider's own credentials.
+- a cloud provider's variables, such as `CLAUDE_CODE_USE_BEDROCK`, `AWS_REGION` and `ANTHROPIC_MODEL`, with the provider's own credentials: stored, or supplied by the runner through the provider's credential chain, such as EKS Pod Identity or IRSA.
 
-They are CI/CD variables, masked. They are not protected: GitLab gives protected variables only to protected branches and tags, and the job runs for feature branches. A masked, unprotected variable is still readable by anyone who can push a branch whose CI configuration prints or sends it; GitLab's masked and hidden variables keep it out of the UI, and limiting who can push branches limits who can reach it ([CI/CD variable security](https://docs.gitlab.com/ci/variables/#cicd-variable-security)).
+A provider's settings that are not secrets can be plain job `variables:`, set in an override (below). Credentials the runner supplies reach only jobs that run on it, so for them the job's `tags:`, also set in an override, choose the credentials; on any other runner the job has none and exits 2.
+
+A stored credential is a CI/CD variable, masked. It is not protected: GitLab gives protected variables only to protected branches and tags, and the job runs for feature branches. A masked, unprotected variable is still readable by anyone who can push a branch whose CI configuration prints or sends it; GitLab's masked and hidden variables keep it out of the UI, and limiting who can push branches limits who can reach it ([CI/CD variable security](https://docs.gitlab.com/ci/variables/#cicd-variable-security)).
 
 ### Overrides
 

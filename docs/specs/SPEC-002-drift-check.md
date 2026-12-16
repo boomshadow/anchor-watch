@@ -23,6 +23,8 @@ The commands run at the repository: `prepare` and the one-shot read the reposito
 
 `ANCHOR_WATCH_MODEL`, when set, selects the model `claude` uses (`--model`). Unset, `claude` uses its own default.
 
+The one-shot runs `claude` with its own environment, unchanged, so whatever Claude Code reads from it reaches the run: a credential, a cloud provider's settings such as `CLAUDE_CODE_USE_BEDROCK`, or the variables through which a runner supplies cloud credentials.
+
 ## Choosing the Commits
 
 The check compares a **base** commit with a **head** commit. The first rule that applies decides them:

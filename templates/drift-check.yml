@@ -7,10 +7,13 @@
 # `spec: inputs` -- no component context, no input functions, no global
 # keywords.
 #
-# The job needs a Claude credential as a masked CI/CD variable:
-# CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`) or ANTHROPIC_API_KEY.
-# Anything else -- allow_failure, interruptible, tags, needs -- is set by
-# defining a job named `anchor-watch` after the include.
+# The job needs Claude credentials in its environment: a masked CI/CD
+# variable, CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`) or
+# ANTHROPIC_API_KEY, or a cloud provider's variables, such as
+# CLAUDE_CODE_USE_BEDROCK, with its credentials stored or from the runner.
+# Anything else -- allow_failure, interruptible, tags, variables, needs -- is
+# set by defining a job named `anchor-watch` after the include. `tags` picks
+# the runner, and with it any credentials the runner supplies.
 spec:
   inputs:
     stage:

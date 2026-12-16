@@ -12,7 +12,7 @@
         "source": "git-subdir",
         "url": "https://github.com/boomshadow/anchor-watch.git",
         "path": "plugin",
-        "ref": "5.1.1"
+        "ref": "5.2.0"
       },
       "description": "Skills to write and index specs and ADRs, and to check a change for drift the way CI does, through the anchor-watch image.",
       "category": "development"

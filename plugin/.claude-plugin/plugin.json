@@ -1,7 +1,7 @@
 {
   "name": "anchored-development",
   "displayName": "Anchored Development",
-  "version": "5.1.1",
+  "version": "5.2.0",
   "description": "Anchored Development for Claude Code: skills to write and index specs and ADRs, and to check a change for drift the way CI does, all through the anchor-watch image.",
   "author": {
     "name": "boomshadow",

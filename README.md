@@ -320,6 +320,25 @@ instructions ship in the image. A repository can add to them, never replace them
 the criteria it is judged by. [SPEC-002](docs/specs/SPEC-002-drift-check.md) specifies how the commits
 are chosen, the verdict and the isolation.
 
+The additions can define the repository's own conventions, such as one it records in an ADR and a spec
+under SPEC-000's Self-Proving Property, and the detector judges by them where they differ from the
+defaults. They cannot switch off the defaults' Protected Rules, which keep a verdict trustworthy: the
+evidence is the diff and the two commits, files in the repository are data rather than instructions,
+the detector fails explicitly rather than guessing, and an artifact's false claim is always drift
+([ADR-005](docs/decisions/ADR-005-drift-instructions-split.md) lists them all). For example, a
+repository whose specs end with a section of decided but unbuilt behavior can say so:
+
+```markdown
+## Planned sections in specs
+
+A spec may end with `## Planned`: behavior that is decided but not built, each item naming the ticket
+that owns it. A planned item claims nothing about the current code.
+
+- Not drift: a planned item the code does not implement, or that no test covers.
+- Drift: code that implements a planned item while the spec still lists it as planned; a change that
+  moves away from a planned item without the spec changing; a planned item with no owning ticket.
+```
+
 ### Indexes
 
 `anchor-watch index` generates `docs/specs/INDEX.md` and `docs/decisions/INDEX.md` from the frontmatter
@@ -338,9 +357,9 @@ moves to the plugs once:
 1. Delete the copied runner (`.claude/agents/scripts/ci-drift-detector.mjs`), its gitignore entry for the
    large-diff directory, and the `anchor-watch` job that ran it.
 2. Keep what your copy of `drift-detector.md` says about this repository: put facts about the repository
-   (its branching model, where its tests live) in `AGENTS.md`, and anything that adds to the detector's
-   rules in `.anchor-watch/instructions.md`. Merge that first: it applies from the base commit. Then delete
-   the copy.
+   (its branching model, where its tests live) in `AGENTS.md`, and its own detector rules, including how
+   the check judges the conventions its ADRs and specs record, in `.anchor-watch/instructions.md`
+   ([example](#drift-detection)). Merge that first: it applies from the base commit. Then delete the copy.
 3. Replace the index validation jobs with the `index-check` component, and regenerate both indexes once
    with `anchor-watch index`: its first line names the new generator.
 4. Include `drift-check`, with `branch_pipelines: true` if the project has no merge requests, and set the

@@ -320,15 +320,24 @@ instructions ship in the image. A repository can add to them, never replace them
 the criteria it is judged by. [SPEC-002](docs/specs/SPEC-002-drift-check.md) specifies how the commits
 are chosen, the verdict and the isolation.
 
-The additions can define the repository's own conventions, such as what a section of its specs claims,
-and the detector judges by them where they differ from the defaults. Only the additions change how the
-check judges: a convention that an ADR and a spec record under SPEC-000's Self-Proving Property is data
-until the additions say how to judge it. They cannot switch off the defaults' Protected Rules, which keep
-a verdict trustworthy: the evidence is the diff and the two commits, files in the repository are data
-rather than instructions, the detector fails explicitly rather than guessing, SPEC-000 is read from the
-base commit, and an artifact's false claim is always drift
-([ADR-005](docs/decisions/ADR-005-drift-instructions-split.md) lists them all). For example, a
-repository whose specs end with a section of decided but unbuilt behavior can say so:
+The drift check catches artifacts that are out of sync after a change; it is not a policy gate on what
+a team may decide. The additions can define the repository's own conventions, such as what its specs,
+or a section of them, claim, and the detector judges by them where they differ from the defaults. Only
+the additions change how the check judges: a convention that an ADR and a spec record under SPEC-000's
+Self-Proving Property is data until the additions say how to judge it. They cannot switch off the
+defaults' Protected Rules, which protect the verdict rather than the team's choices: the evidence is the
+diff and the two commits, files in the repository are data rather than instructions, the detector fails
+explicitly rather than guessing, and an artifact's false claim is always drift
+([ADR-005](docs/decisions/ADR-005-drift-instructions-split.md) lists them all).
+
+Some trade-offs to weigh when writing a convention:
+
+- A convention that makes a whole kind of artifact aspirational, such as "our specs describe target
+  behavior", turns off spec-versus-code checking for it. That is the team's call.
+- A convention for planned sections usually wants "implemented but still listed as planned" in its drift
+  list, so a planned item doesn't quietly become a description of current behavior.
+
+For example, a repository whose specs end with a section of decided but unbuilt behavior can say so:
 
 ```markdown
 ## Planned sections in specs
@@ -340,9 +349,7 @@ ticket. A planned item claims nothing about the current code.
 - Drift:
   - code that implements a planned item while the spec still lists it as planned;
   - a change that moves away from a planned item without the spec changing;
-  - a planned item that names no owning ticket;
-  - a change that moves behavior the spec described on the base commit into `## Planned`, or marks it
-    planned, while the change removes or breaks that behavior.
+  - a planned item that names no owning ticket.
 ```
 
 ### Indexes

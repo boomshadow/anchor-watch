@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# A stand-in for `pre-commit` in the pre-push script's tests: records each
+# invocation's arguments, one per line, then PRE_COMMIT_TO_REF=<value>, then a
+# blank line, to STUB_PRE_COMMIT_LOG, and exits 1 when the run's --remote-branch
+# is STUB_PRE_COMMIT_FAIL_BRANCH, else 0.
+
+if [ -n "${STUB_PRE_COMMIT_LOG:-}" ]; then
+    {
+        printf '%s\n' "$@"
+        printf 'PRE_COMMIT_TO_REF=%s\n\n' "${PRE_COMMIT_TO_REF:-}"
+    } >> "$STUB_PRE_COMMIT_LOG"
+fi
+prev=
+for arg in "$@"; do
+    if [ "$prev" = --remote-branch ] && [ -n "${STUB_PRE_COMMIT_FAIL_BRANCH:-}" ] && [ "$arg" = "$STUB_PRE_COMMIT_FAIL_BRANCH" ]; then
+        exit 1
+    fi
+    prev=$arg
+done
+exit 0

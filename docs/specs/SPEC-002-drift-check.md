@@ -1,6 +1,6 @@
 ---
 title: "Drift Check"
-description: "Behavioral expectations for `anchor-watch drift`, the CI one-shot, and its two halves `anchor-watch drift prepare` and `anchor-watch drift verdict`, plus the local plug bin/anchor-watch-local that runs a developer's own claude between them. Covers how the two commits are chosen in each environment (explicit, GitLab merge request including merged results and merge trains, GitLab branch pipeline, GitHub pull_request, local; pull_request_target refused), skipping a GitHub pull request from a fork, the run directory with plain exports of the head and base commits, the claude arguments (Read, Glob and Grep only, no shell) and isolation, the default instructions and the repository's additions from the base commit, the JSON verdict and how it is printed, cleanup, and exit codes."
+description: "Behavioral expectations for `anchor-watch drift`, the CI one-shot, and its two halves `anchor-watch drift prepare` and `anchor-watch drift verdict`, plus the local plug bin/anchor-watch-local that runs a developer's own claude between them. Covers how the two commits are chosen in each environment (explicit, or a head alone, GitLab merge request including merged results and merge trains, GitLab branch pipeline, GitHub pull_request, local; pull_request_target refused), skipping a GitHub pull request from a fork, the run directory with plain exports of the head and base commits, the claude arguments (Read, Glob and Grep only, no shell) and isolation, the default instructions and the repository's additions from the base commit, the JSON verdict and how it is printed, cleanup, and exit codes."
 status: accepted
 tags: [drift-detection, cli, claude, isolation, read-only, run-directory, base-commit, verdict, exit-codes, local-plug, ci]
 ---
@@ -13,11 +13,11 @@ SPEC-000 requires drift detection on every change. `anchor-watch drift` is that 
 
 | Command | Does | Exit codes |
 |---|---|---|
-| `anchor-watch drift [--base <rev> --head <rev>] [--run-dir <dir>]` | Prepares a run, runs the image's `claude` in it, and judges the output. The CI one-shot. | 0 no drift, or a fork's pull request skipped; 1 drift; 2 no verdict |
-| `anchor-watch drift prepare [--base <rev> --head <rev>] [--run-dir <dir>]` | Writes a run directory and prints its path | 0 prepared; 2 cannot prepare, including a change too large to check |
+| `anchor-watch drift [[--base <rev>] --head <rev>] [--run-dir <dir>]` | Prepares a run, runs the image's `claude` in it, and judges the output. The CI one-shot. | 0 no drift, or a fork's pull request skipped; 1 drift; 2 no verdict |
+| `anchor-watch drift prepare [[--base <rev>] --head <rev>] [--run-dir <dir>]` | Writes a run directory and prints its path | 0 prepared; 2 cannot prepare, including a change too large to check |
 | `anchor-watch drift verdict --run-dir <dir>` | Judges `claude`'s output for a run, prints the findings, and removes the run | 0 no drift; 1 drift; 2 no verdict |
 
-`--base` and `--head` go together; one without the other is a usage error. An option with no value, an unknown option, or `drift verdict` without `--run-dir` is a usage error. Usage errors exit 2, as for every `anchor-watch` command (SPEC-001).
+`--base` needs `--head`: `--base` alone is a usage error. `--head` alone is allowed (Choosing the Commits, rule 1). An option with no value, an unknown option, or `drift verdict` without `--run-dir` is a usage error. Usage errors exit 2, as for every `anchor-watch` command (SPEC-001).
 
 The commands run at the repository: `prepare` and the one-shot read the repository that contains the working directory.
 
@@ -30,6 +30,7 @@ The one-shot runs `claude` with its own environment, unchanged, so whatever Clau
 The check compares a **base** commit with a **head** commit. The first rule that applies decides them:
 
 1. **Explicit.** `--base` and `--head`, each resolved to a commit. They are used as given, with no merge base taken. A name that does not resolve to a commit exits 2.
+   - **`--head` alone** takes the local rule (6) with that commit as the head instead of `HEAD`, in any environment. This is how a pre-push hook checks the commit being pushed, which need not be the one checked out (SPEC-003, "The pre-commit Hooks").
 2. **GitLab merge request pipeline** (`CI_MERGE_REQUEST_DIFF_BASE_SHA` and `CI_COMMIT_SHA` are set). A shallow clone is deepened first.
    - In a **merged results** or **merge train** pipeline (`CI_MERGE_REQUEST_EVENT_TYPE` is `merged_result` or `merge_train`), the pipeline's commit merges the source branch into the target branch, so from the diff base the target branch's own later commits would show up as part of the change. The head is that merge commit, and the base is `CI_MERGE_REQUEST_PIPELINE_BASE_SHA` when GitLab sets it (GitLab documents it as showing only the merge request's changes), else the merge commit's first parent. A pipeline commit that is not a merge of two commits, with no pipeline base given, exits 2.
    - Otherwise the base is the merge request's diff base and the head is the pipeline's commit.
@@ -166,7 +167,7 @@ In a GitHub `pull_request` event whose head repository is not its base repositor
 
 `bin/anchor-watch-local` runs anchor-watch on a developer's machine, with the anchor-watch image and the developer's own `claude` and its login. It is bash 3.2 glue with no logic of its own. The file itself is `plugin/bin/anchor-watch-local`, inside the Claude Code plugin that ships it to Claude Code users (SPEC-003), and `bin/anchor-watch-local` is a link to it.
 
-- `anchor-watch-local drift [--base <rev> --head <rev>]` runs three steps:
+- `anchor-watch-local drift [[--base <rev>] --head <rev>]` runs three steps:
   1. `anchor-watch drift prepare` in the image, into a fresh temporary run directory;
   2. the host's `claude`, in `head/`, with the prepared arguments and prompt — only when there is a prompt (a non-empty diff), `claude` reports a version, and that version is not older than `claude-min-version`; otherwise it says why and skips this step;
   3. `anchor-watch drift verdict` in the image, always, and exits with its code.
@@ -185,4 +186,4 @@ The plug exits only 0, 1 or 2. Missing `docker`, a working directory outside a g
 - ADR-005 — where the detector's instructions come from
 - ADR-008 — the GitHub Actions: why a fork's pull request is skipped, why nothing is fetched, and the stop-commands markers
 - SPEC-001 — the `anchor-watch` command and its exit-code convention
-- Tests live in `test/drift.test.mjs`, which runs with a stub `claude` and a stub `docker` from `test/stubs/`, so no model is called: choosing the commits in every environment (including the refusal of a shallow GitHub checkout, with nothing written to its git directory), skipping a fork's pull request, the stop-commands markers, the run directory, both exports, the arguments, the base-commit additions and the heading that names the Protected Rules, the protected rules' key sentences ("the protected rules keep the sentences a verdict's trust rests on"), large diffs, the lock-file summary, the ceiling, every verdict case, printing, cleanup, the one-shot and the local plug. `test/claude-args.test.mjs` runs the image's real `claude` with the exact prepared arguments and no credential, so a Claude Code release that rejects one of them fails the image's build.
+- Tests live in `test/drift.test.mjs`, which runs with a stub `claude` and a stub `docker` from `test/stubs/`, so no model is called: choosing the commits in every environment (including `--head` alone, which takes the local rule whatever is checked out and in CI, and the refusal of a shallow GitHub checkout, with nothing written to its git directory), skipping a fork's pull request, the stop-commands markers, the run directory, both exports, the arguments, the base-commit additions and the heading that names the Protected Rules, the protected rules' key sentences ("the protected rules keep the sentences a verdict's trust rests on"), large diffs, the lock-file summary, the ceiling, every verdict case, printing, cleanup, the one-shot and the local plug. `test/claude-args.test.mjs` runs the image's real `claude` with the exact prepared arguments and no credential, so a Claude Code release that rejects one of them fails the image's build.

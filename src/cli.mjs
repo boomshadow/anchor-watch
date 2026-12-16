@@ -19,9 +19,9 @@ import { verdict } from "./drift/verdict.mjs";
 const USAGE = `Usage: anchor-watch <command> [options]
 
 Commands:
-  drift [--base <rev> --head <rev>]
+  drift [[--base <rev>] --head <rev>]
                             Check the change for drift: prepare, run claude, judge
-  drift prepare [--base <rev> --head <rev>] [--run-dir <dir>]
+  drift prepare [[--base <rev>] --head <rev>] [--run-dir <dir>]
                             Write everything claude needs for a check to a run
                             directory, and print its path
   drift verdict --run-dir <dir>
@@ -37,8 +37,8 @@ Options:
 
 Run anchor-watch at the root of the repository.`;
 
-const DRIFT_USAGE = `Usage: anchor-watch drift [--base <rev> --head <rev>] [--run-dir <dir>]
-       anchor-watch drift prepare [--base <rev> --head <rev>] [--run-dir <dir>]
+const DRIFT_USAGE = `Usage: anchor-watch drift [[--base <rev>] --head <rev>] [--run-dir <dir>]
+       anchor-watch drift prepare [[--base <rev>] --head <rev>] [--run-dir <dir>]
        anchor-watch drift verdict --run-dir <dir>
 
   drift           Prepare a run, run claude in it, and judge the output (CI)
@@ -48,10 +48,11 @@ const DRIFT_USAGE = `Usage: anchor-watch drift [--base <rev> --head <rev>] [--ru
   drift verdict   Judge claude's output (claude-output.json in the run
                   directory), print the findings, and remove the run
 
-  --base, --head  The two commits to compare, both or neither. Without them,
-                  the commits come from the CI environment (a GitLab merge
-                  request or branch pipeline, a GitHub pull_request event) or,
-                  outside CI, from where HEAD left the remote's default branch
+  --base, --head  The two commits to compare. Without them, the commits come
+                  from the CI environment (a GitLab merge request or branch
+                  pipeline, a GitHub pull_request event) or, outside CI, from
+                  where HEAD left the remote's default branch. --head alone
+                  checks from where <rev> left the remote's default branch
   --run-dir       The run directory, empty or not yet created (prepare), or
                   the run to judge (verdict)
 

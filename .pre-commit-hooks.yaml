@@ -1,0 +1,32 @@
+# anchor-watch's pre-commit hooks (SPEC-003, "The pre-commit Hooks"; ADR-011).
+# Each runs hooks/anchor-watch-hook, which runs this release's local plug, so a
+# repository pins them with `rev: <version>` like any other plug.
+- id: index-check
+  name: anchor-watch index check
+  description: Fails when docs/specs/INDEX.md or docs/decisions/INDEX.md is stale in the pushed commit (anchor-watch index --check --ref).
+  entry: hooks/anchor-watch-hook index-check
+  language: script
+  pass_filenames: false
+  always_run: true
+  stages: [pre-push]
+  minimum_pre_commit_version: '3.2.0'
+- id: drift-check
+  name: anchor-watch drift check
+  description: Checks the pushed branch for drift, as CI does, with your own claude (anchor-watch drift --head). Costs a Claude run on every push.
+  entry: hooks/anchor-watch-hook drift-check
+  language: script
+  pass_filenames: false
+  always_run: true
+  require_serial: true
+  verbose: true
+  stages: [pre-push]
+  minimum_pre_commit_version: '3.2.0'
+- id: index
+  name: anchor-watch index
+  description: Regenerates both indexes in the working tree. Run with pre-commit run --hook-stage manual index.
+  entry: hooks/anchor-watch-hook index
+  language: script
+  pass_filenames: false
+  always_run: true
+  stages: [manual]
+  minimum_pre_commit_version: '3.2.0'

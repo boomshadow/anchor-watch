@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "anchor-watch's Renovate preset (SPEC-003): proposes only released versions of the components and the GitHub Actions, updates components included by URL, an image input pinned to a mirror, and the plugin marketplace a repository pins in .claude/settings.json (a github source with repo and ref next to each other), and groups them into one update. Extend it with github>boomshadow/anchor-watch#<version>.",
+  "description": "anchor-watch's Renovate preset (SPEC-003): proposes only released versions of the components and the GitHub Actions, updates components included by URL, an image input pinned to a mirror, the plugin marketplace a repository pins in .claude/settings.json (a github source with repo and ref next to each other), offers only released versions to Renovate's pre-commit manager for the hooks' rev in .pre-commit-config.yaml, and groups them into one update. Extend it with github>boomshadow/anchor-watch#<version>.",
   "customManagers": [
     {
       "customType": "regex",
@@ -65,6 +65,19 @@
       "description": "anchor-watch's GitHub Actions: offer only versions with a GitHub release, which exists only once the release's image has passed its scans and been published, never a tag whose release failed",
       "matchManagers": [
         "github-actions"
+      ],
+      "matchDatasources": [
+        "github-tags"
+      ],
+      "matchPackageNames": [
+        "boomshadow/anchor-watch"
+      ],
+      "overrideDatasource": "github-releases"
+    },
+    {
+      "description": "anchor-watch's pre-commit hooks, for a repository that enables Renovate's pre-commit manager: offer only versions with a GitHub release, which exists only once the release's image has passed its scans and been published, never a tag whose release failed",
+      "matchManagers": [
+        "pre-commit"
       ],
       "matchDatasources": [
         "github-tags"

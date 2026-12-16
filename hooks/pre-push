@@ -1,0 +1,65 @@
+#!/bin/sh
+# pre-push: runs a repository's pre-commit pre-push hooks once for every ref a
+# push updates (SPEC-003, "The pre-commit Hooks"; ADR-011).
+#
+# pre-commit's own pre-push hook checks only the first ref of a push, and
+# `pre-commit install` refuses to run when core.hooksPath is set. Install this
+# script as the repository's pre-push hook instead, in .git/hooks/ or in the
+# core.hooksPath directory, and every pushed ref is checked. It names no version
+# of anything: the hooks it runs are the ones .pre-commit-config.yaml pins.
+#
+# For each ref it chooses the commits as pre-commit's own hook does: the
+# remote's old commit when this repository has it, otherwise the parent of the
+# first commit the remote does not have; a ref that adds no commit is skipped,
+# and so is a deletion. POSIX sh.
+#
+# Exit codes: 0 every ref passed, 1 any ref failed (every ref still runs).
+# Skip it once with `git push --no-verify`, or one hook with SKIP=<id>.
+
+remote="$1"
+url="$2"
+
+# An all-zero object name, SHA-1 or SHA-256, stands for no commit.
+is_zero() {
+    case "$1" in *[!0]*) return 1 ;; esac
+    return 0
+}
+
+if ! command -v pre-commit >/dev/null 2>&1; then
+    echo "pre-push: pre-commit is not installed; install it, or push with --no-verify to skip once." >&2
+    exit 1
+fi
+
+status=0
+while read -r lref lsha rref rsha; do
+    is_zero "$lsha" && continue # a deletion
+    if ! is_zero "$rsha" && git cat-file -e "$rsha^{commit}" 2>/dev/null; then
+        from=$rsha
+    else
+        # Not piped into head: a failing git must fail the ref, never skip it.
+        if ! ancestors=$(git rev-list "$lsha" --topo-order --reverse --not --remotes="$remote"); then
+            echo "pre-push: cannot list the commits $lref adds; failing rather than skipping it." >&2
+            status=1
+            continue
+        fi
+        first=$(printf '%s\n' "$ancestors" | sed -n 1p)
+        [ -n "$first" ] || continue # nothing the remote lacks
+        from=$(git rev-parse --verify --quiet "$first^") || from=
+    fi
+    if [ -n "$from" ]; then
+        range="--from-ref $from --to-ref $lsha"
+    else
+        # The push carries a root commit, so there is nothing to diff from.
+        # pre-commit then sets no PRE_COMMIT_TO_REF of its own, and the one
+        # set below still names the pushed commit.
+        range="--all-files"
+    fi
+    echo "pre-push: $lref -> $rref" >&2
+    # $range is unquoted on purpose: it holds options and object names only.
+    # shellcheck disable=SC2086
+    PRE_COMMIT_TO_REF="$lsha" pre-commit run --hook-stage pre-push $range \
+        --remote-name "$remote" --remote-url "$url" \
+        --local-branch "$lref" --remote-branch "$rref" </dev/null || status=1
+done
+
+exit "$status"

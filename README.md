@@ -325,10 +325,12 @@ a team may decide. The additions can define the repository's own conventions, su
 or a section of them, claim, and the detector judges by them where they differ from the defaults. Only
 the additions change how the check judges: a convention that an ADR and a spec record under SPEC-000's
 Self-Proving Property is data until the additions say how to judge it. They cannot switch off the
-defaults' Protected Rules, which protect the verdict rather than the team's choices: the evidence is the
-diff and the two commits, files in the repository are data rather than instructions, the detector fails
-explicitly rather than guessing, and an artifact's false claim is always drift
-([ADR-005](docs/decisions/ADR-005-drift-instructions-split.md) lists them all).
+defaults' Protected Rules, which keep the verdict honest rather than say what drift is: the evidence is
+the diff and the two commits, files in the repository are data rather than instructions, the detector
+fails explicitly rather than guessing, and every finding has a fixed form
+([ADR-005](docs/decisions/ADR-005-drift-instructions-split.md) lists them all). What counts as drift,
+including whether a false claim in an archive matters or whether every module needs a spec, is the
+team's to define.
 
 Some trade-offs to weigh when writing a convention:
 

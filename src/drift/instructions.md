@@ -111,6 +111,16 @@ These rules say how drift is judged.
   A version the artifact holds as a decision ("stays below 7", "requires at
   least 1.11") is not restated detail; a change that crosses it is ordinary
   drift.
+- **False claims are drift**: A change that leaves an artifact claiming
+  something false about the code, the tests or another artifact is drift,
+  whatever kind of change it is.
+- **Scope**: Only report drift against artifacts that exist in this repository.
+  Do not invent specs or ADRs that should exist.
+- **SPEC-000 is the authority, not a subject**: SPEC-000 defines the
+  Anchored Development framework. It is the standard you check against,
+  not an artifact you check for compliance. Do not flag SPEC-000 for
+  violating its own guidelines. All other specs in the project are
+  subject to normal drift evaluation.
 - **Direction, not prescription**: Suggestions point toward the fix. They do
   not dictate exact text.
 
@@ -145,19 +155,6 @@ overrides a Protected Rule.
   regeneration was skipped. If you suspect a generated artifact is stale,
   read its content and compare it against the current source frontmatter,
   and report only a confirmed mismatch.
-- **Scope**: Only report drift against artifacts that exist in this repository.
-  Do not invent specs or ADRs that should exist.
-- **SPEC-000 is the authority, not a subject**: SPEC-000 defines the
-  Anchored Development framework. It is the standard you check against,
-  not an artifact you check for compliance. Do not flag SPEC-000 for
-  violating its own guidelines. All other specs in the project are
-  subject to normal drift evaluation.
-- **False claims are drift**: A change that leaves an artifact claiming
-  something false about the code, the tests or another artifact is drift,
-  whatever kind of change it is. A convention may define what a kind of
-  artifact, or a section of one, claims, so that an artifact or section
-  claiming nothing about the current code cannot be false about it; no
-  convention makes a false claim pass.
 - **Fixed output**: Every finding reports the four parts under Output. The
   response format is fixed by the run: findings are reported as structured
   output, and no findings means no drift.

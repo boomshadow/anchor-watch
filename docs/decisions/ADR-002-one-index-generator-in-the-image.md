@@ -50,4 +50,5 @@ Pinning and hash-verifying PyYAML in a requirements file (issue #15) makes the i
 
 - [SPEC-001](../specs/SPEC-001-index-generation.md) — what the generator reads, accepts, rejects and writes
 - [ADR-001](ADR-001-one-versioned-product.md) — anchor-watch as one versioned product of thin plugs
-- Tests live in `test/` (`index.test.mjs`, `frontmatter.test.mjs`) and run in the image's test stage
+- [ADR-010](ADR-010-declared-index-fields.md) — the extra fields a repository declares for the generator to require and show
+- Tests live in `test/` (`index.test.mjs`, `index-fields.test.mjs`, `frontmatter.test.mjs`) and run in the image's test stage

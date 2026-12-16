@@ -1,8 +1,8 @@
 ---
 title: "Index Generation"
-description: "Behavioral expectations for `anchor-watch index`, which validates spec and ADR frontmatter and generates docs/specs/INDEX.md and docs/decisions/INDEX.md, and for `anchor-watch index --check`, which verifies the committed indexes against the working tree or against a commit read from git objects (--ref). Covers which documents are read, the frontmatter shape accepted and rejected, validation rules, the exact index format, what is written, exit codes, and the command's --help and --version."
+description: "Behavioral expectations for `anchor-watch index`, which validates spec and ADR frontmatter and generates docs/specs/INDEX.md and docs/decisions/INDEX.md, and for `anchor-watch index --check`, which verifies the committed indexes against the working tree or against a commit read from git objects (--ref). Covers which documents are read, the frontmatter shape accepted and rejected, validation rules, the fields and columns a repository declares in .anchor-watch/index.json, read from the same tree as the documents, the exact index format, what is written, exit codes, and the command's --help and --version."
 status: accepted
-tags: [index-generation, frontmatter, validation, cli, check-mode, git-ref, exit-codes, specs, adrs]
+tags: [index-generation, frontmatter, validation, cli, check-mode, git-ref, exit-codes, specs, adrs, declared-fields, customization, configuration]
 ---
 
 # Index Generation
@@ -26,6 +26,8 @@ The image puts `anchor-watch` on `PATH`. It runs at the root of the repository i
 | `anchor-watch index --check --ref <ref>` | The commit `<ref>` resolves to, from git objects | Nothing | as for `--check` |
 
 `--ref` accepts anything git resolves to a commit: a branch, a tag, a SHA or an expression such as `HEAD~1`. It applies only with `--check`, because indexes are only ever written to the working tree; `--ref` without `--check`, or with no value, is a usage error.
+
+In every mode, the repository's configuration (`.anchor-watch/index.json`, see [Declared Fields](#declared-fields)) is read from the same place as the documents: the working tree, or the commit `<ref>` resolves to.
 
 With `--ref`, the check reads the committed state and nothing else. A fix that is edited or staged but not committed does not count, a dirty working tree does not matter, and a branch other than the checked-out one can be checked. This is what lets a pre-push hook judge exactly the commit being pushed. The command must then run at the top level of the repository's work tree; run anywhere else, it exits 2. A ref that does not resolve to a commit exits 2.
 
@@ -75,7 +77,7 @@ Rejected, with the file and line:
 - a key that appears twice;
 - a character YAML does not allow in a document.
 
-Keys beyond the four required ones are allowed, since SPEC-000 lets teams add fields, and are read by the same rules. Their values are not used.
+Keys beyond the four required ones are allowed, since SPEC-000 lets teams add fields, and are read by the same rules. Their values are not used unless the repository declares them (see [Declared Fields](#declared-fields)).
 
 ## Validation
 
@@ -88,6 +90,43 @@ Every document must have the four required fields, each with a value:
 A plain value that YAML would read as something other than a string — a boolean such as `yes`, a number, a time such as `1:30`, or a date — is rejected in a required field and in a tag, with a message to quote it. A plain null, such as `~` or an empty value, counts as a missing field.
 
 Every document is validated in one run, and every problem found is reported, naming its file and, where it has one, its line. Frontmatter that cannot be read reports its first unreadable line. When there is any problem, no index is written and the command exits 2.
+
+## Declared Fields
+
+A repository that adds a frontmatter field under SPEC-000 can have the generator require it and show it, by declaring it in `.anchor-watch/index.json`. See ADR-010 for why the declaration is a file, read from the documents' own tree, and limited to fixed lists of values.
+
+```json
+{
+  "decisions": {
+    "fields": [
+      { "name": "signoff", "column": "Signoff", "values": ["pending", "approved"] }
+    ]
+  }
+}
+```
+
+- The file is plain JSON. Its top level has at most two keys, `specs` and `decisions`, one for each set of documents. Each holds `fields`, an ordered list of the fields that set requires.
+- Each field has exactly three keys: `name`, the frontmatter key; `column`, the heading of its column in that set's index; and `values`, the strings it may hold.
+- Every document in the set must have each declared field, as a string that is one of its values, compared exactly. A field that is missing or a plain null, a list, a plain value YAML would read as something other than a string (`signoff: yes`; `signoff: "yes"` is the string), or a value not in the list is reported with the file and, where the field is present, its line, like a problem with a built-in field.
+- A field declared for one set is not required of the other.
+- Fields declared for specs do not apply to SPEC-000, the framework's own spec, which a repository keeps as a verbatim copy. It is not checked for them, and its cells in their columns are empty. Every other spec, and every ADR, is checked.
+
+The file is read only from a `.anchor-watch` that is a real directory of the repository. A `.anchor-watch` that is a symbolic link, a file, or a submodule (under `--ref`, a submodule entry in the commit; in the working tree, a directory with its own `.git`) holds no configuration, and nothing is read through it.
+
+Without the file, or with no fields declared, every document is validated and every index is written exactly as if the file did not exist. Undeclared extra fields stay unchecked.
+
+The file is checked before any document is read, and every problem it finds is reported in one run, naming the setting it is about. Any problem exits 2 and writes nothing. Rejected:
+
+- a file that is not valid JSON, is not valid UTF-8, starts with a byte order mark, or is over 64 KiB;
+- an `index.json` that is a symbolic link or not a regular file; nothing is read through a link;
+- a top level that is not an object, and any key not listed above, at any level;
+- a set without `fields`, or `fields` that is not a list;
+- a field without all three keys;
+- a `name` that is not a lowercase frontmatter key (a lowercase letter or underscore, then lowercase letters, digits, underscores or hyphens), that is `title`, `description`, `status` or `tags`, or that the set declares twice;
+- a `column` that is empty or not a string; that contains `|`, a control character, a character the frontmatter reader rejects (such as a lone surrogate or U+FFFE), or whitespace other than single spaces between words; or that repeats, ignoring case, a built-in heading (`Number`, `Title`, `Description`, `Status`, `Tags`) or another declared column of the set;
+- `values` that is not a non-empty list of non-empty strings, a value listed twice, or a value with a control character, a character the frontmatter reader rejects, or whitespace other than single spaces between words. Every value accepted can be written in a document as a double-quoted string.
+
+A key that appears twice in one JSON object keeps its last value, as JSON reads it, and is not reported.
 
 ## Index Format
 
@@ -105,8 +144,9 @@ Each index is exactly:
 
 - The first line is that comment, word for word, for both indexes. It carries no version, so upgrading anchor-watch does not change any index.
 - The heading is `# Specifications` for specs and `# Architecture Decision Records` for ADRs.
+- The columns are Number, Title, Description, Status and Tags. A set's declared fields add one column each, between Status and Tags, in the order the file declares them, so the ADR index of the example above is headed `| Number | Title | Description | Status | Signoff | Tags |`. Each separator cell is a run of hyphens two longer than its heading, counted in characters (Unicode code points).
 - There is one row per document, in ascending number order. The number links to the document's file name.
-- In the title, description and tag cells, every run of whitespace, line breaks included, becomes a single space, leading and trailing whitespace is dropped, and `|` is escaped as `\|`. Tags are joined with `, `.
+- In the title, description, tag and declared cells, every run of whitespace, line breaks included, becomes a single space, leading and trailing whitespace is dropped, and `|` is escaped as `\|`. Tags are joined with `, `.
 - The file ends with a single newline after the last line of the table.
 
 A directory with no documents gets an index with the header, heading and table header, and no rows.
@@ -120,6 +160,7 @@ A directory with no documents gets an index with the header, heading and table h
 ## Related Artifacts
 
 - ADR-002 — one generator, in the image, using only the language runtime's built-in modules
+- ADR-010 — declared fields: a file of fixed value lists, read from the documents' own tree
 - ADR-001 — anchor-watch as one versioned product
 - ADR-008 — the GitHub Actions, and why a GitHub Actions job's own checkout is trusted for git
-- Tests live in `test/` and follow the naming pattern `*.test.mjs`. They run the command in throwaway repositories: `index.test.mjs` covers the modes, validation, the index format, `--ref`, the refusal of a repository owned by another user, and trusting only a GitHub Actions job's own workspace; `frontmatter.test.mjs` covers the frontmatter subset. The Dockerfile's test stage runs them in the built image and checks this repository's own indexes.
+- Tests live in `test/` and follow the naming pattern `*.test.mjs`. They run the command in throwaway repositories: `index.test.mjs` covers the modes, validation, the index format, `--ref`, the refusal of a repository owned by another user, and trusting only a GitHub Actions job's own workspace; `index-fields.test.mjs` covers declared fields: their validation, columns and order, SPEC-000's exemption, `--check` and `--ref` with a configuration, a `.anchor-watch` that is not a real directory, every rejected configuration, and output identical to having none; `frontmatter.test.mjs` covers the frontmatter subset. The Dockerfile's test stage runs them in the built image and checks this repository's own indexes.

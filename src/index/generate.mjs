@@ -133,17 +133,21 @@ function layoutProblem(tree) {
 }
 
 // The repository's declared fields (config.mjs), read from the same tree as
-// the documents. Returns { config, errors }; a repository without the file
-// declares no fields.
+// the documents. Returns { config, errors }. A repository declares no fields
+// when it has no file, or when .anchor-watch is not a real directory of its
+// own: a symbolic link, a file, or a submodule (in the working tree, a
+// directory with its own .git), which is never read through.
 function readConfig(tree) {
-  const dir = tree.kind(CONFIG_DIR);
-  if (dir === "absent") return { config: NO_CONFIG, errors: [] };
-  if (dir !== "directory") {
-    const what = dir === "symlink" ? "a symbolic link" : "not a directory";
-    return { config: NO_CONFIG, errors: [`${CONFIG_DIR} is ${what} in ${tree.label}; it must be a real directory`] };
+  const none = { config: NO_CONFIG, errors: [] };
+  if (tree.kind(CONFIG_DIR) !== "directory") return none;
+  if (tree.kind(`${CONFIG_DIR}/.git`) !== "absent") return none;
+  const kind = tree.kind(CONFIG_PATH);
+  if (kind === "absent") return none;
+  if (kind !== "file") {
+    const what = kind === "symlink" ? "a symbolic link" : "not a regular file";
+    return { config: NO_CONFIG, errors: [`${CONFIG_PATH} is ${what} in ${tree.label}; it must be a regular file`] };
   }
   const bytes = tree.read(CONFIG_PATH);
-  if (bytes === null) return { config: NO_CONFIG, errors: [] };
   if (bytes.length > CONFIG_MAX_BYTES) {
     return { config: NO_CONFIG, errors: [`${CONFIG_PATH} is over ${CONFIG_MAX_BYTES} bytes`] };
   }
@@ -211,7 +215,11 @@ export function collect(tree, set, fields = []) {
       errors.push(error.message);
       continue;
     }
-    const entry = validate(path, text, set, fields, errors);
+    // SPEC-000 is the framework's own spec, kept as a verbatim copy, so the
+    // fields a repository declares for its specs do not apply to it.
+    const exempt = set.prefix === "SPEC" && number === 0;
+    const entry = validate(path, text, set, exempt ? [] : fields, errors);
+    if (entry && exempt) entry.declared = fields.map(() => "");
     if (entry) entries.push({ number, name, ...entry });
   }
 
@@ -329,7 +337,8 @@ function render(set, fields, entries) {
     `# ${set.heading}`,
     "",
     `| ${headings.join(" | ")} |`,
-    `|${headings.map((h) => "-".repeat(h.length + 2)).join("|")}|`,
+    // Counted in characters (code points), not UTF-16 units.
+    `|${headings.map((h) => "-".repeat([...h].length + 2)).join("|")}|`,
   ];
   for (const e of entries) {
     const number = `${set.prefix}-${String(e.number).padStart(3, "0")}`;

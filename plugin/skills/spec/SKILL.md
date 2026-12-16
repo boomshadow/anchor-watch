@@ -26,7 +26,7 @@ A repository's own writing conventions live in its `AGENTS.md` (or `CLAUDE.md`).
 1. Scan `docs/specs/` for existing `SPEC-*.md` files.
 2. Find the highest `NNN` number. Use `NNN + 1` for the new spec, zero-padded to three digits. SPEC-000 is reserved for the framework specification.
 3. Name the file `SPEC-NNN-short-descriptive-slug.md` (lowercase, hyphens).
-4. Include required frontmatter: `title`, `description`, `status`, `tags`, and every field the repository declares for specs. Read `.anchor-watch/index.json` if it exists: each field under `specs.fields` is required, with the one of its listed `values` that is true of the document; ask when that is not clear.
+4. Include required frontmatter: `title`, `description`, `status`, `tags`, and every field the repository declares for specs. Read `.anchor-watch/index.json` if it exists: each field under `specs.fields` is required, with the one of its listed `values` that is true of the document; ask when that is not clear. SPEC-000 is exempt: never add a declared field to it.
 5. No required body sections. Structure the body to serve the domain — lifecycle phases, scenarios, subsystems, or whatever makes the behavior clearest. Include a Related Artifacts section when relevant cross-references exist.
 6. Set `status: accepted` unless the spec is a handoff for a future session (use `draft`). Draft is a local/branch-only state — the validator and CI block merging until every draft is resolved to `accepted`.
 7. Run the validator.

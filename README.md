@@ -346,9 +346,10 @@ and gets a column after Status:
 
 Every ADR must then carry `signoff: pending` or `signoff: approved`, and `docs/decisions/INDEX.md` is
 headed `| Number | Title | Description | Status | Signoff | Tags |`. `specs` declares fields for specs the
-same way. The file is read from the same tree as the documents, the working tree or the commit `--ref`
-names, so every plug sees it, and a file with anything unexpected in it exits 2. Without it, the indexes
-are exactly as described above. [SPEC-001](docs/specs/SPEC-001-index-generation.md) specifies the file,
+same way; they do not apply to SPEC-000, which stays a verbatim copy of the framework, and its cells are
+empty. The file is read from the same tree as the documents, the working tree or the commit `--ref`
+names, so every plug sees it. An unknown key, an unusable name, column or value, or an unreadable file
+exits 2. Without it, the indexes are exactly as described above. [SPEC-001](docs/specs/SPEC-001-index-generation.md) specifies the file,
 and [ADR-010](docs/decisions/ADR-010-declared-index-fields.md) says why it works this way.
 
 ### Moving from a copied runner

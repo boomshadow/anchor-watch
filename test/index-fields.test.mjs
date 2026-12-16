@@ -6,9 +6,10 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { ADR_BODY, commit, fixture, run, spec, write } from "./helpers.mjs";
+import { ADR_BODY, commit, fixture, git, run, spec, write } from "./helpers.mjs";
 
 const CONFIG = ".anchor-watch/index.json";
+const BACKSLASH = String.fromCharCode(92);
 const SIGNOFF = { name: "signoff", column: "Signoff", values: ["pending", "approved"] };
 
 const read = (repo, path) => readFileSync(join(repo, path), "utf-8");
@@ -92,6 +93,28 @@ describe("declared fields", () => {
     const specs = read(repo, "docs/specs/INDEX.md");
     assert.match(specs, /^\| Number \| Title \| Description \| Status \| Owner \| Tags \|$/m);
     assert.match(specs, /\| accepted \| web team \| x \|$/m);
+  });
+
+  test("a value with | is matched as written and rendered escaped", () => {
+    const repo = fixture();
+    configure(repo, { decisions: { fields: [{ name: "route", column: "Route", values: ["a|b", "c: d"] }] } });
+    adrWith(repo, "ADR-001-choice.md", ['route: "a|b"']);
+    adrWith(repo, "ADR-002-other.md", ['route: "c: d"'], "Other");
+    assert.equal(run(repo, "index").code, 0);
+    const decisions = read(repo, "docs/decisions/INDEX.md");
+    assert.match(decisions, /\| accepted \| a\\\|b \| x \|$/m);
+    assert.match(decisions, /\| accepted \| c: d \| x \|$/m);
+  });
+
+  test("a separator cell counts a heading's characters, not its UTF-16 units", () => {
+    const repo = fixture();
+    const emoji = String.fromCodePoint(0x1f50f);
+    configure(repo, { decisions: { fields: [{ name: "signoff", column: `${emoji} Sign-off`, values: ["approved"] }] } });
+    adrWith(repo, "ADR-001-choice.md", ["signoff: approved"]);
+    assert.equal(run(repo, "index").code, 0);
+    const decisions = read(repo, "docs/decisions/INDEX.md");
+    assert.ok(decisions.includes(`| Status | ${emoji} Sign-off | Tags |`));
+    assert.match(decisions, /^\|--------\|-------\|-------------\|--------\|------------\|------\|$/m);
   });
 
   test("a quoted value is read as the string it holds", () => {
@@ -201,7 +224,8 @@ describe("checking with declared fields", () => {
     commit(repo, "linked config");
     const result = run(repo, "index", "--check", "--ref", "HEAD");
     assert.equal(result.code, 2);
-    assert.match(result.stderr, /\.anchor-watch\/index\.json is a symbolic link in commit [0-9a-f]{12}, not a file/);
+    assert.match(result.stderr, /\.anchor-watch\/index\.json is a symbolic link in commit [0-9a-f]{12}; it must be a regular file/);
+    assert.match(result.stderr, /1 error\(s\); no index was written\./);
   });
 });
 
@@ -275,6 +299,23 @@ describe("configuration validation", () => {
     ["a column with a double space", field({ column: "Sign  off" }), /\.column: "Sign {2}off" would break the table/],
     ["a column with a control character", field({ column: `Sign${String.fromCharCode(7)}off` }), /\.column: .* would break the table/],
     ["a built-in column", field({ column: "Status" }), /\.column: "Status" is already a column of the index/],
+    ["a built-in column in lowercase", field({ column: "status" }), /\.column: "status" is already a column of the index \(headings are compared without case\)/],
+    ["a built-in column in uppercase", field({ column: "TAGS" }), /\.column: "TAGS" is already a column of the index/],
+    [
+      "a column declared twice in different cases",
+      { decisions: { fields: [SIGNOFF, { ...SIGNOFF, name: "other", column: "SIGNOFF" }] } },
+      /decisions\.fields\[1\]\.column: "SIGNOFF" is already a column of the index/,
+    ],
+    ["a column with a lone surrogate", field({ column: `Sign${String.fromCharCode(0xd800)}off` }), /\.column: .* would break the table/],
+    ["a column with U+FFFE", field({ column: `Sign${String.fromCharCode(0xfffe)}off` }), /\.column: .* would break the table/],
+    [
+      "a column with a Unicode line separator, shown escaped",
+      field({ column: `Sign${String.fromCharCode(0x2028)}off` }),
+      new RegExp(`\\.column: "Sign\\${BACKSLASH}u2028off" would break the table`),
+    ],
+    ["a value with a lone surrogate", field({ values: [`pend${String.fromCharCode(0xdc00)}ing`] }), /\.values\[0\]: .* a character no document can hold/],
+    ["a value with U+FFFF", field({ values: [`pend${String.fromCharCode(0xffff)}ing`] }), /\.values\[0\]: .* a character no document can hold/],
+    ["a value with a no-break space", field({ values: [`pend${String.fromCharCode(0xa0)}ing`] }), /\.values\[0\]: .* whitespace other than single spaces/],
     [
       "a column declared twice",
       { decisions: { fields: [SIGNOFF, { ...SIGNOFF, name: "other" }] } },
@@ -285,8 +326,8 @@ describe("configuration validation", () => {
     ["a value that is not a string", field({ values: ["pending", 1] }), /\.values\[1\]: must be a non-empty string/],
     ["an empty value", field({ values: ["pending", ""] }), /\.values\[1\]: must be a non-empty string/],
     ["a value listed twice", field({ values: ["pending", "pending"] }), /\.values\[1\]: "pending" is listed more than once/],
-    ["a value with a line break", field({ values: ["pend\ning"] }), /\.values\[0\]: "pend\\ning" has a control character, or whitespace/],
-    ["a value with a trailing space", field({ values: ["pending "] }), /\.values\[0\]: "pending " has a control character, or whitespace/],
+    ["a value with a line break", field({ values: ["pend\ning"] }), /\.values\[0\]: "pend\\ning" has a control character, a character no document can hold, or whitespace/],
+    ["a value with a trailing space", field({ values: ["pending "] }), /\.values\[0\]: "pending " has a control character, a character no document can hold, or whitespace/],
     ["invalid JSON", "{ decisions: }", /\.anchor-watch\/index\.json is not valid JSON: /],
     ["an empty file", "", /\.anchor-watch\/index\.json is not valid JSON: /],
     ["a trailing comma", '{"decisions": {"fields": [],}}', /\.anchor-watch\/index\.json is not valid JSON: /],
@@ -345,35 +386,104 @@ describe("configuration validation", () => {
     write(repo, "elsewhere.json", "{}");
     rmSync(join(repo, CONFIG));
     symlinkSync("../elsewhere.json", join(repo, CONFIG));
-    for (const args of [[], ["--check"]]) {
-      const result = run(repo, "index", ...args);
-      assert.equal(result.code, 2, args.join(" "));
-      assert.match(result.stderr, /\.anchor-watch\/index\.json is a symbolic link, not a file/);
-    }
-    assert.equal(existsSync(join(repo, "docs/decisions/INDEX.md")), false);
+    assertRejected(repo, /\.anchor-watch\/index\.json is a symbolic link in the working tree; it must be a regular file/);
+    assertRejected(repo, /\.anchor-watch\/index\.json is a symbolic link in the working tree/, "--check");
   });
 
   test("rejects a configuration that is a directory", () => {
     const repo = signoffRepo();
     rmSync(join(repo, CONFIG));
     mkdirSync(join(repo, CONFIG));
-    const result = run(repo, "index");
+    assertRejected(repo, /\.anchor-watch\/index\.json is not a regular file in the working tree; it must be a regular file/);
+  });
+
+  test("--check reports an invalid configuration in the working tree with exit 2", () => {
+    const repo = signoffRepo();
+    assert.equal(run(repo, "index").code, 0);
+    configure(repo, { decisions: { fields: [{ ...SIGNOFF, values: [] }] } });
+    const result = run(repo, "index", "--check");
     assert.equal(result.code, 2);
-    assert.match(result.stderr, /\.anchor-watch\/index\.json is not a file/);
+    assert.match(result.stderr, /decisions\.fields\[0\]\.values: must be a non-empty list of strings/);
+    assert.match(result.stderr, /1 error\(s\); no index was written\./);
   });
+});
 
-  test("rejects .anchor-watch as a symbolic link, and reads nothing through it", () => {
-    const repo = signoffRepo();
+describe(".anchor-watch that is not a real directory holds no configuration", () => {
+  // A repository whose only ADR lacks signoff, with a configuration requiring
+  // it placed where it must not be read.
+  function unread(setUp) {
+    const repo = fixture();
+    spec(repo, "SPEC-001-thing.md");
     write(repo, "real/index.json", JSON.stringify({ decisions: { fields: [SIGNOFF] } }));
-    rmSync(join(repo, ".anchor-watch"), { recursive: true });
-    symlinkSync("real", join(repo, ".anchor-watch"));
-    assertRejected(repo, /\.anchor-watch is a symbolic link in the working tree; it must be a real directory/);
+    setUp(repo);
+    return repo;
+  }
+
+  const assertUndeclared = (repo, ...args) => {
+    const result = run(repo, "index", ...args);
+    assert.equal(result.code, 0, result.stderr);
+    assert.doesNotMatch(read(repo, "docs/decisions/INDEX.md"), /Signoff/);
+  };
+
+  test("a symbolic link to a directory is not followed", () => {
+    const repo = unread((r) => symlinkSync("real", join(r, ".anchor-watch")));
+    assertUndeclared(repo);
+    assert.equal(run(repo, "index", "--check").code, 0);
   });
 
-  test("rejects .anchor-watch as a file", () => {
-    const repo = signoffRepo();
-    rmSync(join(repo, ".anchor-watch"), { recursive: true });
-    writeFileSync(join(repo, ".anchor-watch"), "{}\n");
-    assertRejected(repo, /\.anchor-watch is not a directory in the working tree; it must be a real directory/);
+  test("a plain file", () => {
+    const repo = unread((r) => writeFileSync(join(r, ".anchor-watch"), JSON.stringify({ decisions: { fields: [SIGNOFF] } })));
+    assertUndeclared(repo);
+  });
+
+  test("a directory with its own .git, as a submodule's checkout is", () => {
+    const repo = unread((r) => {
+      write(r, CONFIG, JSON.stringify({ decisions: { fields: [SIGNOFF] } }));
+      write(r, ".anchor-watch/.git", "gitdir: ../.git/modules/anchor-watch\n");
+    });
+    assertUndeclared(repo);
+  });
+
+  test("under --ref, a symbolic link or a submodule in the commit", () => {
+    const repo = unread((r) => symlinkSync("real", join(r, ".anchor-watch")));
+    assert.equal(run(repo, "index").code, 0);
+    commit(repo, "linked .anchor-watch");
+    assert.equal(run(repo, "index", "--check", "--ref", "HEAD").code, 0);
+
+    rmSync(join(repo, ".anchor-watch"));
+    git(repo, "update-index", "--add", "--cacheinfo", `160000,${git(repo, "rev-parse", "HEAD").trim()},.anchor-watch`);
+    git(repo, "commit", "-q", "-m", "submodule .anchor-watch");
+    const result = run(repo, "index", "--check", "--ref", "HEAD");
+    assert.equal(result.code, 0, result.stderr);
+  });
+});
+
+describe("SPEC-000", () => {
+  test("declared spec fields do not apply to SPEC-000, whose cells are empty", () => {
+    const repo = fixture();
+    configure(repo, { specs: { fields: [{ name: "owner", column: "Owner", values: ["platform"] }] } });
+    write(repo, "docs/specs/SPEC-000-anchored-development.md", '---\ntitle: "Framework"\ndescription: "d"\nstatus: accepted\ntags: [x]\n---\n');
+    write(repo, "docs/specs/SPEC-001-t.md", '---\ntitle: "T"\ndescription: "d"\nstatus: accepted\nowner: platform\ntags: [x]\n---\n');
+    const result = run(repo, "index");
+    assert.equal(result.code, 0, result.stderr);
+    const specs = read(repo, "docs/specs/INDEX.md");
+    assert.match(specs, /^\| \[SPEC-000\]\(SPEC-000-anchored-development\.md\) \| Framework \| d \| accepted \| {2}\| x \|$/m);
+    assert.match(specs, /^\| \[SPEC-001\]\(SPEC-001-t\.md\) \| T \| d \| accepted \| platform \| x \|$/m);
+  });
+
+  test("a value SPEC-000 carries anyway is neither checked nor shown", () => {
+    const repo = fixture();
+    configure(repo, { specs: { fields: [{ name: "owner", column: "Owner", values: ["platform"] }] } });
+    write(repo, "docs/specs/SPEC-000-anchored-development.md", '---\ntitle: "Framework"\ndescription: "d"\nstatus: accepted\nowner: [a]\ntags: [x]\n---\n');
+    assert.equal(run(repo, "index").code, 0);
+    assert.match(read(repo, "docs/specs/INDEX.md"), /\| accepted \| {2}\| x \|$/m);
+  });
+
+  test("ADR-000 is not exempt", () => {
+    const repo = fixture();
+    configure(repo, { decisions: { fields: [SIGNOFF] } });
+    adrWith(repo, "ADR-000-first.md", []);
+    adrWith(repo, "ADR-001-choice.md", ["signoff: approved"]);
+    assertRejected(repo, /ADR-000-first\.md: missing required field: signoff/);
   });
 });

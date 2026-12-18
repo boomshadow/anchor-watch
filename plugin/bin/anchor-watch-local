@@ -23,7 +23,7 @@
 # Exit codes are anchor-watch's: 0 no drift, 1 drift found, 2 no verdict. A
 # failure of docker itself (no daemon, an image that cannot be pulled) is 2.
 
-IMAGE="${ANCHOR_WATCH_IMAGE:-docker.io/boomshadow/anchor-watch:5.3.0}"
+IMAGE="${ANCHOR_WATCH_IMAGE:-docker.io/boomshadow/anchor-watch:5.3.1}"
 
 die() {
     echo "anchor-watch-local: $*" >&2

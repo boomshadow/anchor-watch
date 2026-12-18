@@ -110,7 +110,7 @@ describe("choosing the commits", () => {
     const { repo } = changeRepo();
     const result = runCli(repo, driftEnv(), "drift", "prepare", "--base", "main");
     assert.equal(result.code, 2);
-    assert.match(result.stderr, /give both or neither/);
+    assert.match(result.stderr, /--base needs --head/);
   });
 
   test("an explicit commit that does not exist exits 2", () => {
@@ -281,6 +281,34 @@ describe("choosing the commits", () => {
     const clone = cloneOf(origin);
     git(clone, "checkout", "-q", "change");
     assert.deepEqual(determineRange(clone, {}, {}), { base, head: rev(clone, "HEAD"), mode: "local" });
+  });
+
+  test("--head alone runs from where that commit left the remote's default branch, whatever is checked out", () => {
+    const { repo: origin, base } = changeRepo();
+    git(origin, "checkout", "-q", "main");
+    write(origin, "README.md", "later\n");
+    commit(origin, "later on main");
+    const clone = cloneOf(origin);
+    git(clone, "branch", "-q", "change", "origin/change");
+    // HEAD stays on main: the pushed branch need not be the checked-out one.
+    assert.deepEqual(determineRange(clone, { head: "change" }, {}), { base, head: rev(clone, "change"), mode: "local" });
+  });
+
+  test("--head alone takes the local rule even in CI", () => {
+    const { repo: origin, base } = changeRepo();
+    git(origin, "checkout", "-q", "main");
+    const clone = cloneOf(origin);
+    const env = { CI: "true", CI_MERGE_REQUEST_DIFF_BASE_SHA: rev(clone, "origin/main"), CI_COMMIT_SHA: rev(clone, "origin/main") };
+    assert.deepEqual(determineRange(clone, { head: "origin/change" }, env), { base, head: rev(clone, "origin/change"), mode: "local" });
+  });
+
+  test("--head alone that does not resolve exits 2", () => {
+    const { repo: origin } = changeRepo();
+    git(origin, "checkout", "-q", "main");
+    const clone = cloneOf(origin);
+    const result = runCli(clone, driftEnv(), "drift", "prepare", "--head", "nope");
+    assert.equal(result.code, 2);
+    assert.match(result.stderr, /--head nope does not resolve to a commit/);
   });
 
   test("outside CI, without a remote default branch, it exits 2 and says what to do", () => {

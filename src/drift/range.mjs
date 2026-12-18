@@ -1,7 +1,9 @@
 /**
  * Which two commits a drift check compares (SPEC-002, "Choosing the commits").
  *
- * Explicit --base/--head win. Otherwise the CI environment decides: a GitLab
+ * Explicit --base/--head win. --head alone takes the local rule below with that
+ * head, which is how a pre-push hook checks the commit being pushed rather than
+ * the checked-out one. Otherwise the CI environment decides: a GitLab
  * merge request pipeline (including merged results and merge trains), a GitLab
  * branch pipeline on a branch other than the default, or a GitHub pull_request
  * event. pull_request_target is never served: it runs with the base
@@ -90,14 +92,17 @@ export function forkSkip(env) {
 
 /**
  * Returns { base, head, mode } with base and head as full commit ids.
- * `args` holds the explicit --base/--head, both or neither; `env` is the
- * environment to read CI variables from.
+ * `args` holds the explicit --base/--head: both, neither, or --head alone;
+ * `env` is the environment to read CI variables from.
  */
 export function determineRange(root, args, env) {
-  if (args.base !== undefined || args.head !== undefined) {
-    if (args.base === undefined || args.head === undefined) {
-      throw new DriftError("--base and --head go together: give both or neither.");
-    }
+  if (args.base !== undefined && args.head === undefined) {
+    throw new DriftError("--base needs --head: give both, --head alone, or neither.");
+  }
+  if (args.base === undefined && args.head !== undefined) {
+    return localRange(root, mustResolve(root, args.head, "--head"));
+  }
+  if (args.base !== undefined) {
     return {
       base: mustResolve(root, args.base, "--base"),
       head: mustResolve(root, args.head, "--head"),
@@ -197,6 +202,11 @@ export function determineRange(root, args, env) {
   }
 
   // Local default: the change on the checked-out branch.
+  return localRange(root, mustResolve(root, "HEAD", "HEAD"));
+}
+
+// The local rule: from where `head` left the remote's default branch, to `head`.
+function localRange(root, head) {
   let defaultRef = null;
   const symbolic = git(root, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], { allowFailure: true });
   if (symbolic !== null) defaultRef = symbolic.toString("utf-8").trim();
@@ -207,6 +217,5 @@ export function determineRange(root, args, env) {
         "or pass --base and --head.",
     );
   }
-  const head = mustResolve(root, "HEAD", "HEAD");
   return { base: mergeBase(root, mustResolve(root, defaultRef, defaultRef), head), head, mode: "local" };
 }

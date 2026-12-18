@@ -2,7 +2,7 @@
 # anchor-watch-local: runs anchor-watch on a developer's machine (SPEC-002, "The
 # local plug").
 #
-#   anchor-watch-local drift [--base <rev> --head <rev>]
+#   anchor-watch-local drift [[--base <rev>] --head <rev>]
 #   anchor-watch-local <any other anchor-watch command and options>
 #
 # Everything deterministic runs in the anchor-watch image; for `drift`, only the

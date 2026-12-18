@@ -39,6 +39,7 @@ the tooling ([ADR-001](docs/decisions/ADR-001-one-versioned-product.md)).
 | A pipeline on another GitLab instance | The same components, [by mirror or by URL](#gitlab-on-another-instance) |
 | A GitHub Actions workflow | The `drift-check` and `index-check` [actions](#github-actions) |
 | A developer's machine | [`bin/anchor-watch-local`](#on-a-developers-machine) |
+| A developer's `git push` | The [pre-commit hooks](#with-pre-commit) |
 | Claude Code | The [`anchored-development` plugin](#in-claude-code) |
 | Anything else that runs containers | [The image itself](#the-image) |
 
@@ -215,6 +216,8 @@ This repository ships a [Renovate preset](default.json). Extend it, pinned to a 
 - It updates remote-include URLs, and an `image` input that names `boomshadow/anchor-watch:<version>`
   under a mirror or proxy prefix.
 - It updates the `ref` of a plugin marketplace a repository pins in `.claude/settings.json`.
+- It offers the [pre-commit hooks](#with-pre-commit)' `rev` only once its release exists. Renovate's `pre-commit`
+  manager is off by default; turn it on in your own config with `"pre-commit": { "enabled": true }`.
 - It groups those into one update.
 
 Renovate's preset manager proposes newer versions of the `#<version>` reference itself. It looks GitHub
@@ -231,6 +234,7 @@ the host. It needs Docker and Claude Code, and nothing else.
 ```sh
 bin/anchor-watch-local drift                         # this branch, from where it left origin's default branch
 bin/anchor-watch-local drift --base main --head HEAD
+bin/anchor-watch-local drift --head feature          # another branch, from where it left origin's default branch
 bin/anchor-watch-local index                         # regenerate the indexes
 ```
 
@@ -238,6 +242,54 @@ It names the image of the release it came from, so take it from the same version
 [SPEC-002](docs/specs/SPEC-002-drift-check.md) specifies it. The plug itself is
 [`plugin/bin/anchor-watch-local`](plugin/bin/anchor-watch-local), inside the Claude Code plugin, and
 `bin/anchor-watch-local` links to it.
+
+### With pre-commit
+
+This repository is a [pre-commit](https://pre-commit.com) hook repository. Its hooks run the local plug of
+the release you pin, on the commit being pushed, so they need Docker, and `drift-check` needs Claude Code
+too ([ADR-011](docs/decisions/ADR-011-pre-commit-hooks.md)):
+
+```yaml
+# .pre-commit-config.yaml
+repos:
+  - repo: https://github.com/boomshadow/anchor-watch
+    rev: <version>
+    hooks:
+      - id: index-check
+      - id: drift-check   # a Claude run on every push
+      - id: index         # pre-commit run --hook-stage manual index
+        stages: [manual]
+```
+
+```sh
+pre-commit install --hook-type pre-push
+```
+
+| Hook | Stage | What it does |
+|---|---|---|
+| `index-check` | pre-push | Fails when either index is stale in the pushed commit |
+| `drift-check` | pre-push | Checks the pushed branch for drift, from where it left `origin`'s default branch, as CI does |
+| `index` | manual | Regenerates both indexes in the working tree |
+
+- **What is pushed is what is checked.** A fix that is edited or staged but not committed does not pass, and
+  pushing a branch other than the checked-out one checks that branch. Tags are not checked.
+- **`drift-check` is recommended.** It catches drift before CI does, at the cost of a Claude run of the branch's
+  whole change on every push. A change too large to check whole is refused with a request to split it. Skip it
+  once with `SKIP=drift-check git push`, or every hook with `git push --no-verify`.
+- **In a fork, keep the default branch in step with `upstream`.** The drift check compares with `origin`'s
+  default branch; when the fork's has fallen behind, `upstream`'s later commits are judged as part of the change.
+- **A failing hook stops the push:** drift or a stale index, and also no verdict, such as Docker not running,
+  no `origin` remote for `drift-check` to compare with, or a branch with no `docs/specs` (push one such as
+  `gh-pages` with `SKIP=index-check,drift-check`).
+- **Don't edit while a push runs.** pre-commit sets unstaged changes aside until its hooks finish, minutes
+  with `drift-check`, and an edit made meanwhile can be lost when it restores them. Commit or stash first.
+
+pre-commit's own pre-push hook checks only the first ref a push updates, and `pre-commit install` refuses to
+run in a repository that sets `core.hooksPath`. For either, install [`hooks/pre-push`](hooks/pre-push) as the
+repository's pre-push hook instead, in `.git/hooks/` or the `core.hooksPath` directory: it runs the hooks once
+for every pushed ref. It names no version, so a copy of it does not go stale.
+
+[SPEC-003](docs/specs/SPEC-003-integrations.md) specifies the hooks.
 
 ### In Claude Code
 
@@ -311,7 +363,8 @@ from 4.2.0 on is published only to Docker Hub.
 navigation aids, and exits 0 for no drift, 1 for drift, and 2 when it reaches no verdict. In CI it works
 out the two commits itself: a GitLab merge request pipeline, a GitLab branch pipeline on a branch other
 than the default (a pull mirror's CI), or a GitHub `pull_request` event. `--base` and `--head` name them
-explicitly. A GitHub pull request from a fork is skipped, with a notice and exit 0.
+explicitly; `--head` alone checks that commit from where it left the remote's default branch. A GitHub pull
+request from a fork is skipped, with a notice and exit 0.
 
 It prepares everything the agent needs, runs `claude` with a fixed, read-only tool set and none of the
 repository's or the user's settings, hooks or MCP servers, and judges its structured output. The

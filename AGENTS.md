@@ -81,6 +81,11 @@ it only by copying a newer release from anchored-development.
 - `.claude-plugin/marketplace.json` — the marketplace `anchor-watch`, which lists the plugin
   with a `git-subdir` source pinned to the release tag (`ref`), so a marketplace added at
   any ref serves released plugin content only
+- `.pre-commit-hooks.yaml` and `hooks/` — the pre-commit hooks (SPEC-003, ADR-011):
+  `hooks/anchor-watch-hook` is what each hook runs, glue that passes the pushed commit to
+  `plugin/bin/anchor-watch-local`; `hooks/pre-push` is a git pre-push hook that runs them
+  for every pushed ref. Both stay glue: `anchor-watch-hook` is bash 3.2 like the local
+  plug, `pre-push` is POSIX `sh`, and neither carries a version literal
 - `templates/` — the GitLab CI/CD components `drift-check` and `index-check` (SPEC-003),
   published to the CI/CD Catalog by each release and also usable as remote includes
 - `actions/` — the GitHub Actions `drift-check` and `index-check` (SPEC-003, ADR-008):

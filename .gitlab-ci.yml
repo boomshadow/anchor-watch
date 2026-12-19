@@ -70,7 +70,7 @@ stages:
 # The Claude credential is the project's masked CLAUDE_CODE_OAUTH_TOKEN
 # (managed in the opentofu repo).
 include:
-  - component: gitlab.com/boomshadow-dev/anchor-watch/drift-check@5.2.0
+  - component: gitlab.com/boomshadow-dev/anchor-watch/drift-check@5.3.1
     inputs:
       stage: drift-detection
       branch_pipelines: true

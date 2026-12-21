@@ -88,10 +88,11 @@
       "overrideDatasource": "github-releases"
     },
     {
-      "description": "One update for anchor-watch: everything that pins it moves together",
+      "description": "One update for anchor-watch: everything that pins it moves together, the image named with its docker.io prefix included",
       "matchPackageNames": [
         "boomshadow-dev/anchor-watch",
-        "boomshadow/anchor-watch"
+        "boomshadow/anchor-watch",
+        "docker.io/boomshadow/anchor-watch"
       ],
       "groupName": "anchor-watch"
     }

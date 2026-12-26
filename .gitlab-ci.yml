@@ -623,7 +623,7 @@ docker:publish:
 # pin.
 release:gitlab:
   stage: release
-  image: gitlab/glab:v1.135.0@sha256:66dd4726c935ff501ccb8d2b8aa87c88964fd5196e9b96e476c14f58952c9d2e
+  image: gitlab/glab:v1.138.0@sha256:c44c8cc7247e1a42709bb913465a874e884cf576165539fb6eae0eaecd75309a
   interruptible: false
   dependencies:
     - docker:publish

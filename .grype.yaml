@@ -26,12 +26,4 @@
 # Scans intentionally do NOT pass --only-fixed, so no-fix malware advisories still
 # gate. These are deliberate, reviewed exceptions, not a blanket.
 
-ignore:
-  - vulnerability: CVE-2026-143941
-    reason: "use-after-free in node's HTTP/2 stream.respondWithFD() when a client resets the stream mid-read; exploitation requires an HTTP/2 server, and nothing in this image runs one -- the anchor-watch command uses only fs, path, os, child_process and crypto.randomBytes and listens on nothing, and Claude Code is a native binary that does not run on this node; fixed in 26.15.0, published 2026-12-09, which ages into the 14-day soak on 2026-12-23 [expires:2026-12-30]"
-  - vulnerability: CVE-2026-143942
-    reason: "node's TLS server keeps socket.authorized true after a TLS 1.2 renegotiation to an untrusted client certificate; exploitation requires a TLS server with requestCert and rejectUnauthorized:false, and nothing in this image runs a server of any kind; fixed in 26.15.0, published 2026-12-09, which ages into the 14-day soak on 2026-12-23 [expires:2026-12-30]"
-  - vulnerability: CVE-2026-143943
-    reason: "node's tls.checkServerIdentity() matches a bracketed IPv6 host against certificate DNS names; exploitation requires a node TLS client connecting to an [ipv6] literal, and the anchor-watch command makes no network connections at all -- Claude Code's HTTPS to the Claude API is its own native runtime, not this node; fixed in 26.15.0, published 2026-12-09, which ages into the 14-day soak on 2026-12-23 [expires:2026-12-30]"
-  - vulnerability: CVE-2026-143948
-    reason: "an encrypted-PEM header makes node's public-key parsing block on an OpenSSL passphrase prompt; exploitation requires passing untrusted key material to createPublicKey, verify, publicEncrypt, publicDecrypt or encapsulate, and the anchor-watch command's only crypto use is randomBytes; fixed in 26.15.0, published 2026-12-09, which ages into the 14-day soak on 2026-12-23 [expires:2026-12-30]"
+ignore: []

@@ -8,5 +8,5 @@ description: Fails when the spec or ADR index is stale against the documents' fr
 author: boomshadow
 runs:
   using: docker
-  image: docker://docker.io/boomshadow/anchor-watch:5.3.1
+  image: docker://docker.io/boomshadow/anchor-watch:5.3.2
   args: [anchor-watch, index, --check]

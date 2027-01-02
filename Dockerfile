@@ -55,7 +55,7 @@ RUN npm ci --ignore-scripts
 #     regex versioning that sorts the Alpine minor, and groups it with this
 #     image -- see packageRules in boomshadow-dev/personal/renovate.
 # ─────────────────────────────────────────────────────────────────────────────
-FROM alpine:3.24@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a AS runtime
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS runtime
 
 # `apk upgrade` first: the base image is a point-in-time snapshot, so packages it
 # already contains can carry fixed CVEs that `apk add` alone would never touch.

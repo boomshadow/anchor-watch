@@ -210,7 +210,7 @@ release:preflight:
 # registry, so every job logs in there with its own job token.
 .docker:base:
   stage: build
-  image: docker:29.10.1-cli@sha256:960ff7847fdf81be967b26b92fb38d89a2c887452d9c4e235e82b39737183967
+  image: docker:29.10.2-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439
   before_script:
     - echo "$CI_JOB_TOKEN" | docker login --password-stdin -u gitlab-ci-token "$CI_REGISTRY"
     - docker buildx create --name builder --driver remote "$BUILDKIT_HOST" --use

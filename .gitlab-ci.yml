@@ -461,7 +461,7 @@ security:sbom:
   extends: .scan-target
   stage: security
   image:
-    name: anchore/syft:v1.57.2-debug@sha256:f0368b2eb2177250966df45efbd34aa6e9809539ebd391e99eb3bed448564ebb
+    name: anchore/syft:v1.58.0-debug@sha256:6ba4e372eaee448fee5b3d5091e1d1cd3fa7158ee33849c790903c3030455ea0
     entrypoint: [""]
   # Both registries are public -- this project's on GitLab, and Docker Hub -- so
   # syft pulls either image anonymously.
